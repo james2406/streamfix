@@ -1,0 +1,51 @@
+# StreamFix
+
+A small companion for TiviMate on a Fire TV Stick running Fire OS 8. It fixes a specific H.264 keyframe layout seen in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
+
+## Set up on the TV
+
+1. Open **StreamFix**. Enter the original Xtream **server** including the scheme and port, for example `https://provider.example:8443`. Use only the server, without a path, username or password. Select **Start** and check for **Running**. This confirms that the listener started. The provider is contacted only when a client makes a request.
+2. In TiviMate, add a separate **Xtream Codes** playlist. Enter **`http://127.0.0.1:8787`** as the server and use the existing username and password there. Give the playlist a distinct name. Keep the original available for rollback. Select **MPEG-TS** for live output and keep the default hardware decoder.
+3. Play the affected channel from the new playlist, then try catch-up. Use a single playback session if your provider limits connections. Reopen StreamFix to check **Requests** and **Keyframes repaired**. Opening the app may interrupt playback, but the counters survive until the service restarts. A rising repair count confirms that matching video reached the filter. Zero can mean clean video, a different format, or playback bypassing StreamFix.
+4. To revert, switch to the original playlist and select **Stop** in StreamFix. Stop also disables startup at boot. The server stays saved in app-private preferences. Clear StreamFix app data to forget it.
+
+**Running in the background.** Start enables a foreground service and requests startup on boot. If the OS stops the app, or after an APK update or force-stop, reopen it and select Start. Restart closes current playback connections. Check the Running indicator before using the local playlist.
+
+## Scope and privacy
+
+- The listener binds to IPv4 loopback on this stick. Other apps on the same stick can use loopback. Only use this setup on a trusted device. A different app could bind the port while StreamFix is stopped. Keep the original provider's HTTPS scheme if available. HTTP provider traffic is unencrypted.
+- StreamFix sees account details in transit and forwards requests to the configured server. It saves only the origin and enabled state. There is no request log, media file, external analytics or remote management API. The provider and TiviMate still handle account data normally.
+- GET, HEAD and fixed-length form POST are supported. Standard Xtream login server metadata is rewritten to loopback. API actions and guide data pass through. The relay follows up to five HTTP redirects internally, rejecting HTTPS downgrade and cross-server form replay. It forwards single-range requests and the upstream status and range headers. No caching, transcoding, ad filtering or extra upstream playback session.
+- The filter looks for three 188-byte sync positions, then checks complete video PES starts with SPS, PPS, AUD (09 10), IDR in one packet. It moves only that delimiter before the parameter sets. No bytes are added or removed. An incomplete packet at a range boundary is left alone. Repair is not guaranteed for short reads under three packets, split headers, other NAL orders, HLS, direct CDN links, DRM, provider URLs with a path prefix, cookie-based authentication or providers requiring other custom headers. Unrelated freezes can still occur.
+- **Request errors** counts upstream HTTP errors and failures before a response begins. This counter does not diagnose midstream stalls or decoder errors.
+
+## Build and install
+
+Use a JDK with Java 11 compilation support (tested with Android Studio JBR 25), Android SDK platform 36, Build Tools 36.0.0, Bash, openssl and zip. Set `JAVA_HOME` and `ANDROID_HOME` if needed. Defaults match Android Studio on macOS. No Gradle or third-party APK libraries are required.
+
+```sh
+./build.sh
+adb -s YOUR_DEVICE install --no-incremental -r out/StreamFix.apk
+adb -s YOUR_DEVICE shell am start -n tv.streamfix/.MainActivity
+```
+
+The build generates a local signing key and password under `~/.android/streamfix/` on first use. Protect and back up that directory for updates. Override with `STREAMFIX_KEYS`. Build output and private keys stay out of Git.
+
+## Test
+
+`./test.sh` runs the packet tests and desktop HTTP integration suite. It needs Python 3, FFmpeg with libx264, curl and shasum. It downloads a checksum-pinned JVM JSON library to stand in for Android's bundled org.json. The fixture is generated locally from a test pattern. The tests deliberately move three delimiters in a four-second 1080p25 reference and check for the original bytes after repair.
+
+For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. Forward only for this test and remove both mappings afterwards.
+
+```sh
+adb -s YOUR_DEVICE reverse --no-rebind tcp:18787 tcp:18787
+adb -s YOUR_DEVICE forward --no-rebind tcp:28787 tcp:8787
+# Enter http://127.0.0.1:18787 in StreamFix and select Start. Press Home.
+python3 tests/http_test.py device
+python3 tests/http_test.py soak
+# Select Stop in StreamFix.
+adb -s YOUR_DEVICE forward --remove tcp:28787
+adb -s YOUR_DEVICE reverse --remove tcp:18787
+```
+
+These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.

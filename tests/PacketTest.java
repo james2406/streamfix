@@ -1,0 +1,69 @@
+package tv.streamfix;
+
+import java.io.*;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicLong;
+
+public final class PacketTest {
+    static final String SPS = "0000000167640028";
+    static final String PPS = "00000168deadbeef";
+    static final String AUD = "000000010910";
+    static final String IDR = "000001658854";
+    static final String BAD = SPS + PPS + AUD + IDR;
+    static final String GOOD = AUD + SPS + PPS + IDR;
+    static final String HEADER = "4741013003100000000001e000008080052100010001";
+
+    static byte[] packet(String hex) {
+        byte[] packet = new byte[188];
+        Arrays.fill(packet, (byte) 0xff);
+        for (int i = 0; i < hex.length(); i += 2)
+            packet[i / 2] = (byte) Integer.parseInt(hex.substring(i, i + 2), 16);
+        return packet;
+    }
+
+    static byte[] stream(String payload) {
+        ByteArrayOutputStream data = new ByteArrayOutputStream();
+        data.writeBytes(packet("471fff10"));
+        data.writeBytes(packet(HEADER + payload));
+        data.writeBytes(packet("47010110"));
+        return data.toByteArray();
+    }
+
+    static void check(byte[] input, byte[] expected, int changes, int chunk) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        AtomicLong count = new AtomicLong();
+        Transport.copy(new ByteArrayInputStream(input) {
+            public int read(byte[] b, int off, int len) {
+                return super.read(b, off, Math.min(chunk, len));
+            }
+        }, output, count);
+        if (!Arrays.equals(expected, output.toByteArray()) || count.get() != changes)
+            throw new AssertionError("Wrong bytes or count with chunk " + chunk + ", repairs " + count);
+    }
+
+    public static void main(String[] args) throws IOException {
+        check(stream(BAD), stream(GOOD), 1, 13);
+        for (String pattern : new String[]{GOOD, SPS + PPS + IDR, SPS + PPS + AUD,
+                SPS + PPS + "0000010930" + IDR, BAD.replace("658854", "418854")})
+            check(stream(pattern), stream(pattern), 0, 7);
+        for (String header : new String[]{"47c10130", "474101b0", "47410130ff", "47010130",
+                HEADER.replace("01e0", "01c0"), HEADER.replace("808005", "8080ff")}) {
+            byte[] data = stream(BAD);
+            System.arraycopy(packet(header + BAD), 0, data, 188, 188);
+            check(data, data, 0, 2);
+        }
+        byte[] nonTs = stream(BAD);
+        nonTs[0] = 0;
+        check(nonTs, nonTs, 0, 29);
+        byte[] shortData = Arrays.copyOf(stream(BAD), 280);
+        check(shortData, shortData, 0, 1);
+        // A byte-range seek starts inside the previous packet and may end mid-packet.
+        for (int chunk : new int[]{1, 13, 187, 188, 8192}) {
+            byte[] input = Arrays.copyOfRange(stream(BAD), 57, 1101);
+            byte[] expected = Arrays.copyOfRange(stream(GOOD), 57, 1101);
+            input[507] = expected[507] = 0x47;
+            check(input, expected, 1, chunk);
+        }
+        System.out.println("Packet tests passed");
+    }
+}
