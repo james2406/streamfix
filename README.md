@@ -2,6 +2,12 @@
 
 A small companion for TiviMate on a Fire TV Stick running Fire OS 8. It fixes a specific H.264 keyframe layout seen in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
 
+## Why the picture can freeze while audio continues
+
+[AndroidX Media3 issue #3648](https://github.com/androidx/media/issues/3648) documents a MediaTek decoder hang on Fire TV when an H.264 sample ends with a parameter set intended for the next picture. [Media3 PR #3655](https://github.com/androidx/media/pull/3655) proposes removing redundant trailing parameter sets before decoding.
+
+StreamFix works earlier in the playback path. For matching MPEG-TS packets, it moves the access unit delimiter (AUD) ahead of the parameter sets (SPS and PPS) so the player groups them with the upcoming keyframe. All encoded pictures and parameter sets are preserved.
+
 ## Set up on the TV
 
 1. Open **StreamFix**. Enter the original Xtream **server** including the scheme and port, for example `https://provider.example:8443`. Use only the server, without a path, username or password. Select **Start** and check for **Running**. This confirms that the listener started. The provider is contacted only when a client makes a request.
