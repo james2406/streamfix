@@ -74,12 +74,16 @@ final class Transport {
         if (aud < 0 || aud + 2 >= end || b[aud] != 9 || b[aud + 1] != 0x10) return false;
 
         // A single SEI may precede the first IDR slice. Leave both in place.
-        int idrStart = aud + 2;
-        int sei = matchingNalHeader(b, idrStart, end, 6);
+        int afterAud = aud + 2;
+        int sei = matchingNalHeader(b, afterAud, end, 6);
+        int idrStart = afterAud;
         if (sei >= 0) {
             if (b[sei] != 6) return false; // SEI requires nal_ref_idc == 0.
             idrStart = findStartCode(b, sei + 1, end);
-            if (idrStart <= sei + 1) return false;
+            // Annex B trailing zero bytes alone do not constitute an SEI payload.
+            int seiEnd = idrStart;
+            while (seiEnd > sei + 1 && b[seiEnd - 1] == 0) seiEnd--;
+            if (seiEnd == sei + 1) return false;
         }
         if (matchingNalHeader(b, idrStart, end, 5) < 0) return false;
 

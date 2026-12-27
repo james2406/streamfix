@@ -128,6 +128,9 @@ def request(path, method="GET", body=None, **headers):
 
 
 class Contract(unittest.TestCase):
+    def assert_video_matches(self, body, reference):
+        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(reference).digest())
+
     def test_compressed_login(self):
         status, headers, body = request(LOGIN + "&compress=1")
         self.assertEqual(status, 200)
@@ -160,14 +163,14 @@ class Contract(unittest.TestCase):
         started = time.monotonic()
         status, headers, body = request(LIVE)
         self.assertEqual(status, 200)
-        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(CLEAN).digest())
+        self.assert_video_matches(body, CLEAN)
         self.assertEqual(headers["Content-Type"], "video/mp2t")
         print(f"Live reference matched {len(body)} bytes in {time.monotonic()-started:.2f}s")
 
     def test_live_sei_and_multiple_idr_slices(self):
         status, _, body = request(SEI_LIVE)
         self.assertEqual(status, 200)
-        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(SEI_CLEAN).digest())
+        self.assert_video_matches(body, SEI_CLEAN)
 
     def test_short_range_containing_one_complete_keyframe_packet(self):
         status, _, body = request(ARCHIVE, Range=f"bytes={KEY-11}-{KEY+187}")
@@ -179,7 +182,7 @@ class Contract(unittest.TestCase):
         self.assertEqual(status, 206)
         self.assertEqual(headers["Content-Range"], f"bytes 57-{len(BAD)-1}/{len(BAD)}")
         self.assertEqual(int(headers["Content-Length"]), len(CLEAN)-57)
-        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(CLEAN[57:]).digest())
+        self.assert_video_matches(body, CLEAN[57:])
 
     def test_login_preserves_auth_and_routes_playback_locally(self):
         status, _, body = request(LOGIN)

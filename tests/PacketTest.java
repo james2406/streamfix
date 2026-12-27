@@ -13,6 +13,7 @@ public final class PacketTest {
     static final String BAD = SPS + PPS + AUD + IDR;
     static final String GOOD = AUD + SPS + PPS + IDR;
     static final String HEADER = "4741013003100000000001e000008080052100010001";
+    static final int PES_LENGTH_LOW = 188 + 13; // Video PES starts at byte 8 of packet two.
 
     static byte[] packet(String hex) {
         byte[] packet = new byte[188];
@@ -48,12 +49,17 @@ public final class PacketTest {
         check(stream(SPS + PPS + AUD + SEI + slices),
                 stream(AUD + SPS + PPS + SEI + slices), 1, 1);
         String shortAud = "0000010910";
-        String tail = "00" + SEI + IDR;
-        check(stream(SPS + PPS + shortAud + tail), stream(shortAud + SPS + PPS + tail), 1, 188);
+        String fourByteSei = "00" + SEI;
+        check(stream(SPS + PPS + shortAud + fourByteSei + IDR),
+                stream(shortAud + SPS + PPS + fourByteSei + IDR), 1, 188);
         byte[] repaired = stream(AUD + SPS + PPS + SEI + slices);
         check(repaired, repaired, 0, 13);
-        for (String afterAud : new String[]{"00000106" + IDR, "0000012601013080" + IDR,
-                SEI, SEI + "000001418854" + IDR, SEI + SEI + IDR, "0000010cff80" + IDR}) {
+        String emptySei = "00000106";
+        String seiWithRefIdc = "0000012601013080";
+        String nonIdr = "000001418854";
+        String filler = "0000010cff80";
+        for (String afterAud : new String[]{emptySei + IDR, emptySei + "0000" + IDR,
+                seiWithRefIdc + IDR, SEI, SEI + nonIdr + IDR, SEI + SEI + IDR, filler + IDR}) {
             byte[] data = stream(SPS + PPS + AUD + afterAud);
             check(data, data, 0, 7);
         }
@@ -70,12 +76,12 @@ public final class PacketTest {
                 SPS + "00000168" + AUD + IDR})
             check(stream(pattern), stream(pattern), 0, 13);
         byte[] bounded = stream(BAD);
-        bounded[188 + 13] = 10; // PES ends two bytes into the parameter sets.
+        bounded[PES_LENGTH_LOW] = 10; // PES ends two bytes into the parameter sets.
         check(bounded, bounded, 0, 13);
         // The IDR start code fits, but its NAL header is outside the declared PES.
         String prefix = SPS + PPS + AUD + SEI;
         byte[] truncated = stream(prefix + IDR);
-        truncated[188 + 13] = (byte) (8 + prefix.length() / 2 + 3);
+        truncated[PES_LENGTH_LOW] = (byte) (8 + prefix.length() / 2 + 3);
         check(truncated, truncated, 0, 13);
         // The same boundary at the end of the TS packet, with the next packet buffered.
         String padding = "ff".repeat(188 - (HEADER + prefix).length() / 2 - 3);
