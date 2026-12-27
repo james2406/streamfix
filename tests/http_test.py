@@ -16,18 +16,23 @@ MODE = sys.argv[1] if len(sys.argv) > 1 else "local"
 LOGIN = "/player_api.php?username=demo&password=a%2Bb%26c"
 
 
-def fixture():
+def fixture(with_sei=False):
     # The encoder produces a known-good reference. Invert only the target order.
+    params = "aud=1:repeat-headers=1:scenecut=0"
+    if with_sei:
+        params += ":pic-struct=1:slices=2"
     clean = subprocess.check_output([
         "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25",
         "-t", "4", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "7400k",
-        "-g", "25", "-x264-params", "aud=1:repeat-headers=1:scenecut=0", "-an",
+        "-g", "25", "-x264-params", params, "-an",
         "-f", "mpegts", "pipe:1"])
     bad = bytearray(clean)
     count = 0
+    sei = rb"\x00\x00\x00?\x01\x06.+?" if with_sei else b""
+    pattern = (rb"(\x00\x00\x00\x01\x09\x10)(\x00\x00\x00\x01\x67.+?\x00\x00\x00\x01\x68.+?)"
+               rb"(?=" + sei + rb"\x00\x00\x00?\x01\x65)")
     for i in range(0, len(clean), 188):
         packet = clean[i:i+188]
-        pattern = rb"(\x00\x00\x00\x01\x09\x10)(\x00\x00\x00\x01\x67.+?\x00\x00\x00\x01\x68.+?)(?=\x00\x00\x00?\x01\x65)"
         changed, n = re.subn(pattern, rb"\2\1", packet, flags=re.S)
         count += n
         bad[i:i+188] = changed
@@ -36,7 +41,9 @@ def fixture():
 
 
 CLEAN, BAD = fixture()
+SEI_CLEAN, SEI_BAD = fixture(with_sei=True)
 LIVE = "/live/demo/test/101.ts"
+SEI_LIVE = "/live/demo/test/102.ts"
 KEY = next(i for i in range(0, len(BAD), 188) if BAD[i:i+188] != CLEAN[i:i+188])
 ARCHIVE = "/timeshift/demo/test/60/2000-01-01:00-00/101.ts"
 
@@ -79,6 +86,8 @@ class Provider(BaseHTTPRequestHandler):
             self.reply(b"", "text/plain", 302, Location="/edge/101.ts?token=sample")
         elif self.path == "/edge/101.ts?token=sample":
             self.reply(BAD, "video/mp2t")
+        elif self.path == SEI_LIVE:
+            self.reply(SEI_BAD, "video/mp2t")
         elif self.path == ARCHIVE and self.headers.get("Range") == f"bytes={KEY-11}-{KEY+187}":
             self.reply(BAD[KEY-11:KEY+188], "video/mp2t", 206,
                        **{"Content-Range": f"bytes {KEY-11}-{KEY+187}/{len(BAD)}"})
@@ -154,6 +163,11 @@ class Contract(unittest.TestCase):
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(CLEAN).digest())
         self.assertEqual(headers["Content-Type"], "video/mp2t")
         print(f"Live reference matched {len(body)} bytes in {time.monotonic()-started:.2f}s")
+
+    def test_live_sei_and_multiple_idr_slices(self):
+        status, _, body = request(SEI_LIVE)
+        self.assertEqual(status, 200)
+        self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(SEI_CLEAN).digest())
 
     def test_short_range_containing_one_complete_keyframe_packet(self):
         status, _, body = request(ARCHIVE, Range=f"bytes={KEY-11}-{KEY+187}")

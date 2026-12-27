@@ -71,8 +71,17 @@ final class Transport {
         int delimiter = findStartCode(b, pps + 1, end);
         if (delimiter <= pps + 1) return false;
         int aud = matchingNalHeader(b, delimiter, end, 9);
-        if (aud < 0 || aud + 2 >= end || b[aud] != 9 || b[aud + 1] != 0x10
-                || matchingNalHeader(b, aud + 2, end, 5) < 0) return false;
+        if (aud < 0 || aud + 2 >= end || b[aud] != 9 || b[aud + 1] != 0x10) return false;
+
+        // A single SEI may precede the first IDR slice. Leave both in place.
+        int idrStart = aud + 2;
+        int sei = matchingNalHeader(b, idrStart, end, 6);
+        if (sei >= 0) {
+            if (b[sei] != 6) return false; // SEI requires nal_ref_idc == 0.
+            idrStart = findStartCode(b, sei + 1, end);
+            if (idrStart <= sei + 1) return false;
+        }
+        if (matchingNalHeader(b, idrStart, end, 5) < 0) return false;
 
         // Preserve the delimiter's original three- or four-byte Annex B start code.
         int length = aud + 2 - delimiter;

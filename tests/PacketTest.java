@@ -8,6 +8,7 @@ public final class PacketTest {
     static final String SPS = "0000000167640028";
     static final String PPS = "00000168deadbeef";
     static final String AUD = "000000010910";
+    static final String SEI = "0000010601013080";
     static final String IDR = "000001658854";
     static final String BAD = SPS + PPS + AUD + IDR;
     static final String GOOD = AUD + SPS + PPS + IDR;
@@ -43,6 +44,19 @@ public final class PacketTest {
 
     public static void main(String[] args) throws IOException {
         check(stream(BAD), stream(GOOD), 1, 13);
+        String slices = IDR + "00000001654221";
+        check(stream(SPS + PPS + AUD + SEI + slices),
+                stream(AUD + SPS + PPS + SEI + slices), 1, 1);
+        String shortAud = "0000010910";
+        String tail = "00" + SEI + IDR;
+        check(stream(SPS + PPS + shortAud + tail), stream(shortAud + SPS + PPS + tail), 1, 188);
+        byte[] repaired = stream(AUD + SPS + PPS + SEI + slices);
+        check(repaired, repaired, 0, 13);
+        for (String afterAud : new String[]{"00000106" + IDR, "0000012601013080" + IDR,
+                SEI, SEI + "000001418854" + IDR, SEI + SEI + IDR, "0000010cff80" + IDR}) {
+            byte[] data = stream(SPS + PPS + AUD + afterAud);
+            check(data, data, 0, 7);
+        }
         for (String pattern : new String[]{GOOD, SPS + PPS + IDR, SPS + PPS + AUD,
                 SPS + PPS + "0000010930" + IDR, BAD.replace("658854", "418854")})
             check(stream(pattern), stream(pattern), 0, 7);
@@ -58,6 +72,15 @@ public final class PacketTest {
         byte[] bounded = stream(BAD);
         bounded[188 + 13] = 10; // PES ends two bytes into the parameter sets.
         check(bounded, bounded, 0, 13);
+        // The IDR start code fits, but its NAL header is outside the declared PES.
+        String prefix = SPS + PPS + AUD + SEI;
+        byte[] truncated = stream(prefix + IDR);
+        truncated[188 + 13] = (byte) (8 + prefix.length() / 2 + 3);
+        check(truncated, truncated, 0, 13);
+        // The same boundary at the end of the TS packet, with the next packet buffered.
+        String padding = "ff".repeat(188 - (HEADER + prefix).length() / 2 - 3);
+        byte[] split = stream(prefix + padding + "000001");
+        check(split, split, 0, 8192);
         byte[] nonTs = stream(BAD);
         nonTs[0] = 0;
         check(nonTs, nonTs, 0, 29);
