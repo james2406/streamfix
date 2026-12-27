@@ -16,6 +16,7 @@ final class Relay implements Closeable {
     final AtomicLong failures = new AtomicLong();
     private final String origin;
     private final ServerSocket listener;
+    private final Thread acceptor;
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(0, 10, 15, TimeUnit.SECONDS,
             new SynchronousQueue<>());
@@ -42,10 +43,7 @@ final class Relay implements Closeable {
         listener = new ServerSocket();
         listener.setReuseAddress(true);
         listener.bind(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 10);
-    }
-
-    void start() {
-        new Thread(() -> {
+        acceptor = new Thread(() -> {
             while (!listener.isClosed()) {
                 try {
                     Socket socket = listener.accept();
@@ -60,13 +58,25 @@ final class Relay implements Closeable {
                     if (!listener.isClosed()) failures.incrementAndGet();
                 }
             }
-        }, "StreamFix").start();
+        }, "StreamFix");
+    }
+
+    void start() {
+        acceptor.start();
     }
 
     public void close() throws IOException {
         listener.close();
-        workers.shutdownNow();
-        for (Socket socket : clients) socket.close();
+        try {
+            // On Android 9, accept() can still hold the port when close() returns.
+            acceptor.join();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException();
+        } finally {
+            workers.shutdownNow();
+            for (Socket socket : clients) socket.close();
+        }
     }
 
     private void serve(Socket client) {

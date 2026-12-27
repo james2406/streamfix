@@ -29,7 +29,7 @@ StreamFix works earlier in the playback path. For matching MPEG-TS packets, it m
 
 Use the same APK for Fire OS 7 and 8. The minimum is [Fire OS 7 (Android 9, API 28)](https://developer.amazon.com/docs/fire-tv/fire-os-7). Fire OS 6 and earlier are unsupported.
 
-Use a JDK with Java 11 compilation support (tested with Android Studio JBR 25), Android SDK platform 36, Build Tools 36.0.0, Bash, openssl and zip. Set `JAVA_HOME` and `ANDROID_HOME` if needed. Defaults match Android Studio on macOS. No Gradle or third-party APK libraries are required.
+Use a JDK with Java 11 compilation support (tested with Android Studio JBR 25), Android SDK platform 36, Build Tools 36.0.0, Bash, awk, openssl and zip. Set `JAVA_HOME` and `ANDROID_HOME` if needed. Defaults match Android Studio on macOS. No Gradle or third-party APK libraries are required.
 
 ```sh
 ./build.sh
@@ -49,12 +49,15 @@ For a separate device test, use an unconfigured StreamFix installation. Replace 
 adb -s YOUR_DEVICE shell getprop ro.build.version.sdk
 adb -s YOUR_DEVICE reverse --no-rebind tcp:18787 tcp:18787
 adb -s YOUR_DEVICE forward --no-rebind tcp:28787 tcp:8787
-# Enter http://127.0.0.1:18787 in StreamFix and select Start. Press Home.
+# Enter http://127.0.0.1:18787 in StreamFix and select Start.
+# Select Restart several times. Check for Running after each restart, then press Home.
 python3 tests/http_test.py device
 python3 tests/http_test.py soak
 # Select Stop in StreamFix.
 adb -s YOUR_DEVICE forward --remove tcp:28787
 adb -s YOUR_DEVICE reverse --remove tcp:18787
 ```
+
+On the Android Studio emulator, skip both `adb reverse` commands and use `http://10.0.2.2:18787` as the test provider. This reaches the host directly. Keep the `adb forward` mapping for the test client.
 
 The Fire OS 7 compatibility checks ran on an Android 9 emulator. Testing on a physical Fire OS 7 stick is still pending. These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.

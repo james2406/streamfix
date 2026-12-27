@@ -15,7 +15,9 @@ mkdir "$temp/classes"
     -o "$temp/base.apk" "$temp/res.zip"
 javac --release 11 -Xlint:all -cp "$android" -d "$temp/classes" \
     "$temp/tv/streamfix/R.java" src/tv/streamfix/*.java
-"$tools/d8" --release --min-api 28 --lib "$android" --output "$temp" "$temp"/classes/tv/streamfix/*.class
+min_api=$("$tools/aapt2" dump badging "$temp/base.apk" | awk -F"'" '/^minSdkVersion:/ {print $2}')
+"$tools/d8" --release --min-api "${min_api:?Missing manifest minSdkVersion}" \
+    --lib "$android" --output "$temp" "$temp"/classes/tv/streamfix/*.class
 (cd "$temp" && zip -q base.apk classes.dex)
 "$tools/zipalign" -f 4 "$temp/base.apk" "$temp/aligned.apk"
 if [[ ! -e "$keys/key.p12" ]]; then
