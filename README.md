@@ -1,6 +1,6 @@
 # StreamFix
 
-A small companion for TiviMate on a Fire TV Stick running Fire OS 8. It fixes a specific H.264 keyframe layout seen in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
+A small companion for TiviMate on a Fire TV Stick running Fire OS 7 or 8. It fixes a specific H.264 keyframe layout seen in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
 
 ## Why the picture can freeze while audio continues
 
@@ -27,7 +27,9 @@ StreamFix works earlier in the playback path. For matching MPEG-TS packets, it m
 
 ## Build and install
 
-Use a JDK with Java 11 compilation support (tested with Android Studio JBR 25), Android SDK platform 36, Build Tools 36.0.0, Bash, openssl and zip. Set `JAVA_HOME` and `ANDROID_HOME` if needed. Defaults match Android Studio on macOS. No Gradle or third-party APK libraries are required.
+Use the same APK for Fire OS 7 and 8. The minimum is [Fire OS 7 (Android 9, API 28)](https://developer.amazon.com/docs/fire-tv/fire-os-7). Fire OS 6 and earlier are unsupported.
+
+Use a JDK with Java 11 compilation support (tested with Android Studio JBR 25), Android SDK platform 36, Build Tools 36.0.0, Bash, awk, openssl and zip. Set `JAVA_HOME` and `ANDROID_HOME` if needed. Defaults match Android Studio on macOS. No Gradle or third-party APK libraries are required.
 
 ```sh
 ./build.sh
@@ -41,12 +43,14 @@ The build generates a local signing key and password under `~/.android/streamfix
 
 `./test.sh` runs the packet tests and desktop HTTP integration suite. It needs Python 3, FFmpeg with libx264, curl and shasum. It downloads a checksum-pinned JVM JSON library to stand in for Android's bundled org.json. The fixture is generated locally from a test pattern. The tests deliberately move three delimiters in a four-second 1080p25 reference and check for the original bytes after repair.
 
-For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. Forward only for this test and remove both mappings afterwards.
+For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. The first command checks the Android API level. Expect `28` on Fire OS 7. Forward only for this test and remove both mappings afterwards.
 
 ```sh
+adb -s YOUR_DEVICE shell getprop ro.build.version.sdk
 adb -s YOUR_DEVICE reverse --no-rebind tcp:18787 tcp:18787
 adb -s YOUR_DEVICE forward --no-rebind tcp:28787 tcp:8787
-# Enter http://127.0.0.1:18787 in StreamFix and select Start. Press Home.
+# Enter http://127.0.0.1:18787 in StreamFix and select Start.
+# Select Restart several times. Check for Running after each restart, then press Home.
 python3 tests/http_test.py device
 python3 tests/http_test.py soak
 # Select Stop in StreamFix.
@@ -54,4 +58,6 @@ adb -s YOUR_DEVICE forward --remove tcp:28787
 adb -s YOUR_DEVICE reverse --remove tcp:18787
 ```
 
-These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.
+On the Android Studio emulator, skip both `adb reverse` commands and use `http://10.0.2.2:18787` as the test provider. This reaches the host directly. Keep the `adb forward` mapping for the test client.
+
+The Fire OS 7 compatibility checks ran on an Android 9 emulator. Testing on a physical Fire OS 7 stick is still pending. These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.

@@ -1,6 +1,6 @@
 # StreamFix for Fire TV Stick
 
-Build a small sideloadable Fire OS 8 companion APK that runs on the stick alongside unmodified TiviMate. No NAS, root, transcoding, or patching the player. Preserve hardware decoding.
+Build a small sideloadable companion APK for Fire OS 7 and 8 that runs on the stick alongside unmodified TiviMate. No NAS, root, transcoding, or patching the player. Preserve hardware decoding.
 
 - D-pad setup for an Xtream Codes server origin. Keep username and password in TiviMate. Never persist or log request paths, credentials, or video. Give the user a local server address, a start/stop control and visible evidence that repairs are happening.
 - Foreground service bound only to 127.0.0.1:8787. Support normal Xtream login, API and guide, live and catch-up over MPEG-TS, including upstream redirects and byte range requests. Pass other data through. Do not promise repair of HLS, direct links or encrypted streams.
