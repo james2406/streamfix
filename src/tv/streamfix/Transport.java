@@ -65,25 +65,21 @@ final class Transport {
         int sps = matchingNalHeader(b, start, end, 7);
         if (sps < 0) return false;
         int ppsStart = findStartCode(b, sps + 1, end);
-        if (ppsStart <= sps + 1) return false;
+        if (!hasPayload(b, sps, ppsStart)) return false;
         int pps = matchingNalHeader(b, ppsStart, end, 8);
         if (pps < 0) return false;
         int delimiter = findStartCode(b, pps + 1, end);
-        if (delimiter <= pps + 1) return false;
+        if (!hasPayload(b, pps, delimiter)) return false;
         int aud = matchingNalHeader(b, delimiter, end, 9);
-        if (aud < 0 || aud + 2 >= end || b[aud] != 9 || b[aud + 1] != 0x10) return false;
+        if (aud < 0 || aud + 2 >= end || b[aud + 1] != 0x10) return false;
 
         // A single SEI may precede the first IDR slice. Leave both in place.
         int afterAud = aud + 2;
         int sei = matchingNalHeader(b, afterAud, end, 6);
         int idrStart = afterAud;
         if (sei >= 0) {
-            if (b[sei] != 6) return false; // SEI requires nal_ref_idc == 0.
             idrStart = findStartCode(b, sei + 1, end);
-            // Annex B trailing zero bytes alone do not constitute an SEI payload.
-            int seiEnd = idrStart;
-            while (seiEnd > sei + 1 && b[seiEnd - 1] == 0) seiEnd--;
-            if (seiEnd == sei + 1) return false;
+            if (!hasPayload(b, sei, idrStart)) return false;
         }
         if (matchingNalHeader(b, idrStart, end, 5) < 0) return false;
 
@@ -95,6 +91,13 @@ final class Transport {
         b[start + length - 2] = 9;
         b[start + length - 1] = 0x10;
         return true;
+    }
+
+    private static boolean hasPayload(byte[] b, int header, int end) {
+        int start = header + 1;
+        // Ignore Annex B padding. A lone RBSP stop bit carries no data.
+        while (end > start && b[end - 1] == 0) end--;
+        return end > start && (end > start + 1 || b[start] != (byte) 0x80);
     }
 
     private static int findStartCode(byte[] b, int p, int end) {
@@ -109,6 +112,11 @@ final class Transport {
     private static int matchingNalHeader(byte[] b, int p, int end, int type) {
         if (p + 3 >= end || b[p] != 0 || b[p + 1] != 0) return -1;
         int one = p + (b[p + 2] == 0 ? 3 : 2);
-        return one + 1 < end && b[one] == 1 && (b[one + 1] & 0x9f) == type ? one + 1 : -1;
+        int header = one + 1;
+        if (header >= end || b[one] != 1 || (b[header] & 0x9f) != type) return -1;
+        // nal_ref_idc must be nonzero for IDR, SPS and PPS, and zero for SEI and AUD.
+        boolean requiresReference = type == 5 || type == 7 || type == 8;
+        boolean isReference = (b[header] & 0x60) != 0;
+        return isReference == requiresReference ? header : -1;
     }
 }
