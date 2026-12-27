@@ -29,7 +29,7 @@ public final class MainActivity extends Activity {
         LinearLayout root = stack(false);
         root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                 new int[]{0xff0c212f, INK, 0xff0d1d2b}));
-        root.setPadding(dp(48), dp(29), dp(48), dp(26));
+        root.setPadding(dp(48), dp(25), dp(48), dp(18));
         setContentView(root);
 
         LinearLayout bar = row(root, 46, 0);
@@ -54,7 +54,7 @@ public final class MainActivity extends Activity {
         server.setHintTextColor(MUTED);
         server.setTextSize(17);
         server.setHint("https://provider.example:8443");
-        server.setText(StreamService.settings(this).getString("origin", ""));
+        server.setText(StreamService.origin(this));
         server.setBackground(focus(INK));
         server.setPadding(dp(14), 0, dp(14), 0);
         server.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
@@ -102,7 +102,17 @@ public final class MainActivity extends Activity {
         requests = metric(counters, "Requests", 0);
         repairs = metric(counters, "Keyframes repaired", 16);
         failures = metric(counters, "Request errors", 16);
-        label(root, "StreamFix runs in the background. Stop also turns off automatic startup.", 14, MUTED, 14);
+        LinearLayout footer = row(root, 38, 9);
+        CheckBox boot = new CheckBox(this);
+        boot.setText("  Resume after reboot");
+        boot.setTextSize(15);
+        boot.setTextColor(PAPER);
+        boot.setChecked(StreamService.bootEnabled(this));
+        boot.setOnCheckedChangeListener((button, checked) -> StreamService.setBootEnabled(this, checked));
+        boot.setBackground(focus(INK));
+        footer.addView(boot, dp(219), -1);
+        footer.addView(text("    Only if running when the TV turns off. Stop disables the relay.", 14, MUTED, false),
+                weight(1));
         if (server.length() > 0) start.requestFocus();
         else server.requestFocus();
     }

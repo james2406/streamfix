@@ -1,13 +1,9 @@
 package tv.streamfix;
 
-import org.json.JSONException;
-import org.json.JSONObject;
-
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
 import java.util.Set;
-import java.util.zip.GZIPInputStream;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -24,6 +20,11 @@ final class Relay implements Closeable {
     private final ThreadPoolExecutor workers = new ThreadPoolExecutor(0, 10, 15, TimeUnit.SECONDS,
             new SynchronousQueue<>());
 
+    static boolean isSelf(String host, int port) {
+        return port == PORT && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host)
+                || "localhost.".equalsIgnoreCase(host) || "[::1]".equals(host));
+    }
+
     static String validate(String value) {
         URI uri = URI.create(value.trim());
         String scheme = uri.getScheme();
@@ -31,8 +32,7 @@ final class Relay implements Closeable {
                 || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
                 || !(uri.getPath().isEmpty() || "/".equals(uri.getRawPath()))
                 || uri.getPort() == 0 || uri.getPort() > 65535
-                || (uri.getPort() == PORT && ("127.0.0.1".equals(uri.getHost())
-                || "localhost".equalsIgnoreCase(uri.getHost()))))
+                || isSelf(uri.getHost(), uri.getPort()))
             throw new IllegalArgumentException();
         return scheme + "://" + uri.getRawAuthority();
     }
@@ -91,17 +91,16 @@ final class Relay implements Closeable {
                 if (code >= 400) failures.incrementAndGet();
                 InputStream body = code >= 400 ? upstream.getErrorStream() : upstream.getInputStream();
                 if (code == 200 && request.login() && body != null) {
-                    String encoding = upstream.getContentEncoding();
-                    if ("gzip".equalsIgnoreCase(encoding)) body = new GZIPInputStream(body);
-                    else if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException();
-                    byte[] login = localize(Request.readBounded(body, 1024 * 1024));
+                    byte[] login = XtreamLogin.read(body, upstream.getContentEncoding());
                     started = true;
                     status(out, code, "Content-Type: application/json\r\nContent-Length: " + login.length + "\r\n");
                     out.write(login);
                 } else {
                     started = true;
                     status(out, code, responseHeaders(upstream));
-                    if (body != null && !request.method.equals("HEAD")) Transport.copy(body, out, repairs);
+                    if (body != null && !request.method.equals("HEAD")) {
+                        Transport.copy(body, out, repairs, rangeStart(upstream));
+                    }
                 }
             } catch (IOException | RuntimeException error) {
                 if (!started) {
@@ -115,6 +114,18 @@ final class Relay implements Closeable {
             // Expected when the player changes channel.
         } finally {
             clients.remove(client);
+        }
+    }
+
+    private static long rangeStart(HttpURLConnection upstream) {
+        String range = upstream.getHeaderField("Content-Range");
+        if (range == null || !range.startsWith("bytes ")) return -1;
+        int dash = range.indexOf('-');
+        if (dash <= 6) return -1;
+        try {
+            return Long.parseLong(range.substring(6, dash));
+        } catch (NumberFormatException invalid) {
+            return -1;
         }
     }
 
@@ -132,21 +143,5 @@ final class Relay implements Closeable {
     private static void status(OutputStream out, int code, String headers) throws IOException {
         out.write(("HTTP/1.1 " + code + " Relay\r\nConnection: close\r\nCache-Control: no-store\r\n"
                 + headers + "\r\n").getBytes(StandardCharsets.ISO_8859_1));
-    }
-
-    private static byte[] localize(byte[] bytes) {
-        try {
-            JSONObject login = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
-            JSONObject server = login.optJSONObject("server_info");
-            if (server == null) return bytes;
-            server.put("url", "127.0.0.1");
-            server.put("port", String.valueOf(PORT));
-            server.put("server_protocol", "http");
-            server.put("https_port", "0");
-            if (server.has("http_port")) server.put("http_port", String.valueOf(PORT));
-            return login.toString().getBytes(StandardCharsets.UTF_8);
-        } catch (JSONException unsupported) {
-            return bytes;
-        }
     }
 }

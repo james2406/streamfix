@@ -37,6 +37,7 @@ def fixture():
 
 CLEAN, BAD = fixture()
 LIVE = "/live/demo/test/101.ts"
+KEY = next(i for i in range(0, len(BAD), 188) if BAD[i:i+188] != CLEAN[i:i+188])
 ARCHIVE = "/timeshift/demo/test/60/2000-01-01:00-00/101.ts"
 
 
@@ -72,10 +73,15 @@ class Provider(BaseHTTPRequestHandler):
             self.reply(b"<tv>demo</tv>", "text/xml")
         elif self.path == LOGIN + "&action=get_live_streams":
             self.reply(b'[{"stream_id":101}]', "application/json")
+        elif self.path == "/recursive":
+            self.reply(b"", "text/plain", 302, Location="http://localhost:8787/xmltv.php")
         elif self.path == LIVE:
             self.reply(b"", "text/plain", 302, Location="/edge/101.ts?token=sample")
         elif self.path == "/edge/101.ts?token=sample":
             self.reply(BAD, "video/mp2t")
+        elif self.path == ARCHIVE and self.headers.get("Range") == f"bytes={KEY-11}-{KEY+187}":
+            self.reply(BAD[KEY-11:KEY+188], "video/mp2t", 206,
+                       **{"Content-Range": f"bytes {KEY-11}-{KEY+187}/{len(BAD)}"})
         elif self.path == ARCHIVE and self.headers.get("Range") == "bytes=57-":
             self.reply(BAD[57:], "application/octet-stream", 206,
                        **{"Content-Range": f"bytes 57-{len(BAD)-1}/{len(BAD)}"})
@@ -138,6 +144,9 @@ class Contract(unittest.TestCase):
         for path in ["//other.invalid/", "http://other.invalid/"]:
             self.assertEqual(request(path)[0], 400)
 
+    def test_redirect_back_to_relay_is_blocked(self):
+        self.assertEqual(request("/recursive")[0], 502)
+
     def test_live_redirect_and_video_repair(self):
         started = time.monotonic()
         status, headers, body = request(LIVE)
@@ -145,6 +154,11 @@ class Contract(unittest.TestCase):
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(CLEAN).digest())
         self.assertEqual(headers["Content-Type"], "video/mp2t")
         print(f"Live reference matched {len(body)} bytes in {time.monotonic()-started:.2f}s")
+
+    def test_short_range_containing_one_complete_keyframe_packet(self):
+        status, _, body = request(ARCHIVE, Range=f"bytes={KEY-11}-{KEY+187}")
+        self.assertEqual(status, 206)
+        self.assertEqual(body, CLEAN[KEY-11:KEY+188])
 
     def test_range_seek_and_video_repair(self):
         status, headers, body = request(ARCHIVE, Range="bytes=57-")

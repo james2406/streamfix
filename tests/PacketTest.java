@@ -36,7 +36,7 @@ public final class PacketTest {
             public int read(byte[] b, int off, int len) {
                 return super.read(b, off, Math.min(chunk, len));
             }
-        }, output, count);
+        }, output, count, -1);
         if (!Arrays.equals(expected, output.toByteArray()) || count.get() != changes)
             throw new AssertionError("Wrong bytes or count with chunk " + chunk + ", repairs " + count);
     }
@@ -52,6 +52,12 @@ public final class PacketTest {
             System.arraycopy(packet(header + BAD), 0, data, 188, 188);
             check(data, data, 0, 2);
         }
+        for (String pattern : new String[]{"00000167" + PPS + AUD + IDR,
+                SPS + "00000168" + AUD + IDR})
+            check(stream(pattern), stream(pattern), 0, 13);
+        byte[] bounded = stream(BAD);
+        bounded[188 + 13] = 10; // PES ends two bytes into the parameter sets.
+        check(bounded, bounded, 0, 13);
         byte[] nonTs = stream(BAD);
         nonTs[0] = 0;
         check(nonTs, nonTs, 0, 29);

@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Transport {
     private static final int SIZE = 188;
 
-    static void copy(InputStream input, OutputStream output, AtomicLong repairs) throws IOException {
+    static void copy(InputStream input, OutputStream output, AtomicLong repairs, long rangeStart) throws IOException {
         byte[] data = new byte[32768];
         int used = 0;
         boolean probing = true;
@@ -39,6 +39,14 @@ final class Transport {
             used -= end;
             System.arraycopy(data, end, data, 0, used);
         }
+        // Short ranges can end before three sync bytes arrive. Use the server's
+        // absolute byte position and require the complete matching packet.
+        if (probing && rangeStart >= 0) {
+            int offset = (int) ((SIZE - rangeStart % SIZE) % SIZE);
+            for (int i = offset; i + SIZE <= used; i += SIZE) {
+                if (repair(data, i)) repairs.incrementAndGet();
+            }
+        }
         if (used > 0) output.write(data, 0, used);
     }
 
@@ -51,15 +59,20 @@ final class Transport {
         if (pes + 9 > end || b[pes] != 0 || b[pes + 1] != 0 || b[pes + 2] != 1
                 || (b[pes + 3] & 0xf0) != 0xe0 || (b[pes + 6] & 0xc0) != 0x80)
             return false;
+        int lengthField = (b[pes + 4] & 255) * 256 + (b[pes + 5] & 255);
+        if (lengthField != 0) end = Math.min(end, pes + 6 + lengthField);
         int start = pes + 9 + (b[pes + 8] & 255);
-        int sps = nal(b, start, end, 7);
+        int sps = matchingNalHeader(b, start, end, 7);
         if (sps < 0) return false;
-        int pps = nal(b, next(b, sps + 1, end), end, 8);
+        int ppsStart = findStartCode(b, sps + 1, end);
+        if (ppsStart <= sps + 1) return false;
+        int pps = matchingNalHeader(b, ppsStart, end, 8);
         if (pps < 0) return false;
-        int delimiter = next(b, pps + 1, end);
-        int aud = nal(b, delimiter, end, 9);
+        int delimiter = findStartCode(b, pps + 1, end);
+        if (delimiter <= pps + 1) return false;
+        int aud = matchingNalHeader(b, delimiter, end, 9);
         if (aud < 0 || aud + 2 >= end || b[aud] != 9 || b[aud + 1] != 0x10
-                || nal(b, aud + 2, end, 5) < 0) return false;
+                || matchingNalHeader(b, aud + 2, end, 5) < 0) return false;
 
         // Preserve the delimiter's original three- or four-byte Annex B start code.
         int length = aud + 2 - delimiter;
@@ -71,7 +84,7 @@ final class Transport {
         return true;
     }
 
-    private static int next(byte[] b, int p, int end) {
+    private static int findStartCode(byte[] b, int p, int end) {
         while (p + 3 < end) {
             if (b[p] == 0 && b[p + 1] == 0 && (b[p + 2] == 1
                     || (b[p + 2] == 0 && b[p + 3] == 1))) break;
@@ -80,7 +93,7 @@ final class Transport {
         return p;
     }
 
-    private static int nal(byte[] b, int p, int end, int type) {
+    private static int matchingNalHeader(byte[] b, int p, int end, int type) {
         if (p + 3 >= end || b[p] != 0 || b[p + 1] != 0) return -1;
         int one = p + (b[p + 2] == 0 ? 3 : 2);
         return one + 1 < end && b[one] == 1 && (b[one + 1] & 0x9f) == type ? one + 1 : -1;

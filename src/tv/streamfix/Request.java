@@ -94,7 +94,7 @@ final class Request {
                 if (next.getUserInfo() != null || next.getHost().isEmpty()
                         || !("https".equals(next.getProtocol()) || ("http".equals(next.getProtocol())
                         && "http".equals(url.getProtocol()))) || (post && !sameServer)
-                        || ("127.0.0.1".equals(next.getHost()) && next.getPort() == Relay.PORT))
+                        || Relay.isSelf(next.getHost(), next.getPort()))
                     throw new IOException();
                 url = next;
             } catch (IOException | RuntimeException error) {
@@ -104,16 +104,5 @@ final class Request {
             conn.disconnect();
         }
         throw new IOException();
-    }
-
-    static byte[] readBounded(InputStream input, int limit) throws IOException {
-        ByteArrayOutputStream data = new ByteArrayOutputStream();
-        byte[] buffer = new byte[4096];
-        int n;
-        while ((n = input.read(buffer)) != -1) {
-            if (data.size() + n > limit) throw new IOException();
-            data.write(buffer, 0, n);
-        }
-        return data.toByteArray();
     }
 }

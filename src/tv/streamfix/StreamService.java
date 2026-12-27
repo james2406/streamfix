@@ -15,8 +15,24 @@ public final class StreamService extends Service {
     static volatile Relay active;
     static volatile String problem;
 
-    static SharedPreferences settings(Context context) {
+    private static SharedPreferences settings(Context context) {
         return context.getSharedPreferences("relay", MODE_PRIVATE);
+    }
+
+    static String origin(Context context) {
+        return settings(context).getString("origin", "");
+    }
+
+    static boolean enabled(Context context) {
+        return settings(context).getBoolean("enabled", false);
+    }
+
+    static boolean bootEnabled(Context context) {
+        return settings(context).getBoolean("boot", false);
+    }
+
+    static void setBootEnabled(Context context, boolean value) {
+        settings(context).edit().putBoolean("boot", value).apply();
     }
 
     static void enable(Context context, String origin) {
@@ -34,17 +50,17 @@ public final class StreamService extends Service {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Playback",
                 NotificationManager.IMPORTANCE_LOW));
-        PendingIntent settings = PendingIntent.getActivity(this, 0,
+        PendingIntent openSettings = PendingIntent.getActivity(this, 0,
                 new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
         startForeground(1, new Notification.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.icon).setContentTitle("StreamFix")
-                .setContentText("Local video repair is running").setContentIntent(settings)
+                .setContentText("Local video repair is running").setContentIntent(openSettings)
                 .setOngoing(true).build());
-        if (!settings(this).getBoolean("enabled", false)) {
+        if (!enabled(this)) {
             stopSelf(id);
             return START_NOT_STICKY;
         }
-        String origin = settings(this).getString("origin", "");
+        String origin = origin(this);
         problem = null;
         lifecycle.execute(() -> {
             shutdown();
