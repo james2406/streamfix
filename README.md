@@ -2,6 +2,12 @@
 
 A small companion for TiviMate on a Fire TV Stick running Fire OS 7 or 8. It fixes a specific H.264 keyframe layout seen in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
 
+## Install on Fire TV
+
+Open **Downloader** on your Fire TV Stick, enter **1413222** and select **Go**. When the download finishes, select **Install**.
+
+The [Downloader code](https://aftv.news/1413222) downloads the [latest signed APK](https://github.com/james2406/streamfix/releases/latest/download/StreamFix.apk). For v1.0, use [that release’s APK](https://github.com/james2406/streamfix/releases/download/v1.0/StreamFix.apk).
+
 ## Why the picture can freeze while audio continues
 
 [AndroidX Media3 issue #3648](https://github.com/androidx/media/issues/3648) documents a MediaTek decoder hang on Fire TV when an H.264 sample ends with a parameter set intended for the next picture. [Media3 PR #3655](https://github.com/androidx/media/pull/3655) proposes removing redundant trailing parameter sets before decoding.
