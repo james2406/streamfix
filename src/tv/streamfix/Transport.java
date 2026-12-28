@@ -53,17 +53,17 @@ final class Transport {
         int start = pes + 9 + (b[pes + 8] & 255);
         int sps = matchingNalHeader(b, start, end, 7);
         if (sps < 0) return false;
-        int ppsStart = nextUnit(b, sps, end, 5);
+        int ppsStart = nextStartCode(b, sps, end, 5);
         int pps = matchingNalHeader(b, ppsStart, end, 8);
         if (pps < 0) return false;
-        int delimiter = nextUnit(b, pps, end, 3);
+        int delimiter = nextStartCode(b, pps, end, 3);
         int aud = matchingNalHeader(b, delimiter, end, 9);
         if (aud < 0 || aud + 2 >= end || b[aud] != 9 || b[aud + 1] != 0x10) return false;
 
         // A single SEI may precede the first IDR slice. Leave both in place.
         int afterAud = aud + 2;
         int sei = matchingNalHeader(b, afterAud, end, 6);
-        int idrStart = sei < 0 ? afterAud : nextUnit(b, sei, end, 3);
+        int idrStart = sei < 0 ? afterAud : nextStartCode(b, sei, end, 3);
         if (matchingNalHeader(b, idrStart, end, 5) < 0) return false;
 
         // Preserve the delimiter's original three- or four-byte Annex B start code.
@@ -76,7 +76,8 @@ final class Transport {
         return true;
     }
 
-    private static int nextUnit(byte[] b, int header, int end, int minBytes) {
+    // Return end if the current unit is too short to identify a repair candidate.
+    private static int nextStartCode(byte[] b, int header, int end, int minBytes) {
         int p = header + 1;
         while (p + 3 < end) {
             if (b[p] == 0 && b[p + 1] == 0 && (b[p + 2] == 1

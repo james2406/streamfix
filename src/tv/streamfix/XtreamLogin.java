@@ -8,12 +8,14 @@ import java.nio.charset.StandardCharsets;
 import java.util.zip.GZIPInputStream;
 
 final class XtreamLogin {
-    private static byte[] readBounded(InputStream input, int limit) throws IOException {
+    private static final int MAX_LOGIN_BYTES = 1024 * 1024;
+
+    private static byte[] readBounded(InputStream input) throws IOException {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         byte[] buffer = new byte[4096];
         int n;
         while ((n = input.read(buffer)) != -1) {
-            if (data.size() + n > limit) throw new IOException();
+            if (data.size() + n > MAX_LOGIN_BYTES) throw new IOException();
             data.write(buffer, 0, n);
         }
         return data.toByteArray();
@@ -23,10 +25,12 @@ final class XtreamLogin {
         byte[] bytes;
         if ("gzip".equalsIgnoreCase(encoding)) {
             try (GZIPInputStream gzip = new GZIPInputStream(body)) {
-                bytes = readBounded(gzip, 1024 * 1024);
+                bytes = readBounded(gzip);
+                // A complete gzip trailer can precede a truncated HTTP response.
+                if (body.read() != -1) throw new IOException();
             }
         } else if (encoding == null || "identity".equalsIgnoreCase(encoding)) {
-            bytes = readBounded(body, 1024 * 1024);
+            bytes = readBounded(body);
         } else {
             throw new IOException();
         }

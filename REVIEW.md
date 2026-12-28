@@ -45,3 +45,17 @@ The review found five issues and no unrelated additions.
 5. Complete successful login bodies now receive the rewrite even with a non-200 success status. Partial logins fail locally.
 
 Of six standards findings, the most consequential was changing scrambled data. Of five spec findings, the main routing risk was bypassing login handling.
+
+## Retry and compatibility review for [#11](https://github.com/james2406/streamfix/issues/11)
+
+The review compared `39fcaa8` with `cdd3782`. The [verification report](docs/research/issue-11-verification.md) distinguishes the two playback runs from the final installed HTTP tests.
+
+### Standards
+
+Two violations of ADR 0003 were reproduced and fixed. A gzip trailer could hide a short HTTP body, so the reader now checks the underlying stream for completion. An invalid Content-Length could reach method selection, so request parsing now rejects it first. Three maintainability findings led to a shared method list for admission and Allow, a single size limit for both login encodings, and a clearer name and failure convention for the next start-code offset.
+
+### Spec
+
+The four findings included the short HTTP body and malformed request issues above. The relay now decodes each query parameter name separately so that an encoded action still bypasses login rewriting. The desktop contract checks the repair counter directly for guide, API action, provider error and unfamiliar video responses. The TV displays the total separately.
+
+Both reviews identified incomplete gzip login handling as the main risk. All five standards findings and four spec findings were addressed.

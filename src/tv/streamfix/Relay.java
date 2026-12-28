@@ -92,7 +92,7 @@ final class Relay implements Closeable {
                 return;
             }
             if (!request.allowed()) {
-                String allow = request.route == Request.Route.PLAYBACK ? "GET, HEAD" : "GET";
+                String allow = String.join(", ", request.route.methods);
                 status(out, 405, "Content-Length: 0\r\nAllow: " + allow + "\r\n");
                 return;
             }

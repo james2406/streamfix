@@ -22,9 +22,14 @@ The earlier 25 fps experiment described in [#11](https://github.com/james2406/st
 
 ## Installed service
 
-The signed APK remained 1.0.1 (3), minimum API 28. Its SHA-256 on disk and on the AFTKRT matched `a1a2f3e67873576adfa09effecd1452f5ee7290f8dfc9cb4e83102b701d5098c`. Both installed services passed the 19 [HTTP checks](../../tests/http_test.py). A separate desktop HTTPS origin redirected GET and HEAD to an HTTP listener. Both returned 502 and the listener received neither request.
+The signed APK remained 1.0.1 (3), minimum API 28. Its SHA-256 on disk and on the AFTKRT matched `b59223fc88832a3ec842729ccff8703d686bba0dedf2e3d885a0fccb434a063f`. The packet suite passed. The desktop relay and both installed services passed the 19 [HTTP checks](../../tests/http_test.py). A separate desktop HTTPS origin redirected GET and HEAD to an HTTP listener. Both returned 502 and the listener received neither request.
 
 - The Android 9 arm64 emulator retained the synthetic origin and enabled boot preference over an in-place update. Start and three restarts produced a foreground listener. After Stop and reboot it stayed down. After Start and reboot it came back. Physical Fire OS 7 and a physical stick reboot remain untested.
-- On Fire OS 8 the HTTP checks produced 44 accepted requests, 14 repairs and 13 request errors, including deliberate failures. Restart reset all three to zero.
+- On Fire OS 8 the HTTP checks produced 46 accepted requests, 14 repairs and 14 request errors, including deliberate failures. Restart reset all three to zero.
+
+## Playback build and cleanup
+
+We ran the TiviMate sessions on the candidate at `cdd3782`. Review then tightened HTTP completion checks for gzip, decoded API parameter names and rejected malformed Content-Length values. The only video filter change after playback was a helper rename and comment. We repeated the desktop, installed HTTP, counter reset and emulator reboot checks on the final build above.
+
 - TiviMate loaded and refreshed a separate synthetic playlist and requested its XMLTV guide. A temporary loopback endpoint routed the controlled cuts through the desktop relay and the following playback checks through the installed service. Live previews presented new frames on both channels. On both recordings repeated forward skips reached minute two and rewind returned to minute one. After Home and reopening the player, Play resumed at about 69 and 67 seconds respectively. Subsequent samples showed advancing timestamps near 25 and 50 fps. There were presentation gaps during navigation. The later service totals included one request error that we could not attribute to a particular action.
 - We removed the test playlist and ADB mappings, verified the original server and reboot preference after reopening StreamFix and left the foreground service running. The existing playlists were unchanged.

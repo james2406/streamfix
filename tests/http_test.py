@@ -166,6 +166,8 @@ class Provider(Handler):
                 headers["Content-Encoding"] = "br"
             if "&truncated=1" in self.path:
                 self.send_response(200)
+                for key, value in headers.items():
+                    self.send_header(key, value)
                 self.send_header("Content-Length", str(len(data) + 10))
                 self.end_headers()
                 self.wfile.write(data)
@@ -219,7 +221,8 @@ class Contract(unittest.TestCase):
                 self.assertEqual(int(headers["Content-Length"]), len(expected))
 
     def test_incomplete_or_unsupported_login(self):
-        for suffix in ("&truncated=1", "&compress=1&broken=1", "&unsupported=1"):
+        for suffix in ("&truncated=1", "&compress=1&truncated=1", "&compress=1&broken=1",
+                       "&unsupported=1"):
             with self.subTest(suffix=suffix):
                 status, _, body = request(LOGIN + suffix)
                 self.assertEqual((status, body), (502, b""))
@@ -236,16 +239,26 @@ class Contract(unittest.TestCase):
                 self.assert_local_login(LOGIN + suffix, 200)
             with self.subTest(suffix=suffix, compressed=True):
                 self.assert_local_login(LOGIN + suffix + "&compress=1", 200)
-        status, _, body = request(LOGIN + "&action=get_live_info")
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["server_info"]["url"], "cdn.invalid")
+        for key in ("action", "%61ction"):
+            status, _, body = request(LOGIN + "&" + key + "=get_live_info")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body)["server_info"]["url"], "cdn.invalid")
+
+    def repair_count(self):
+        process.stdin.write(b"?")
+        process.stdin.flush()
+        return int(process.stdout.readline())
 
     def test_only_successful_unclassified_gets_receive_video_repair(self):
         for path, code in [("/xmltv.php?guide=1", 200), (LOGIN + "&action=test", 200),
                            ("/failed", 403), ("/video", 200)]:
             with self.subTest(path=path):
+                if MODE == "local":
+                    before = self.repair_count()
                 status, _, body = request(path)
                 self.assertEqual(status, code)
+                if MODE == "local":
+                    self.assertEqual(self.repair_count() - before, 3 if path == "/video" else 0)
                 self.assert_video_matches(body, CLEAN if path == "/video" else BAD)
 
     def test_metadata_and_guide(self):
@@ -280,6 +293,8 @@ class Contract(unittest.TestCase):
             self.assertEqual((status, headers["Allow"], body), (405, "GET, HEAD", b""))
         self.assertEqual(request(LOGIN, "POST", Host="foreign.invalid")[0], 400)
         self.assertEqual(request("//invalid", "HEAD")[0], 400)
+        for length in ("invalid", "-1", "1, 2"):
+            self.assertEqual(request(LOGIN, "POST", **{"Content-Length": length})[0], 400)
         self.assertEqual(Handler.methods, [])
 
     def test_reject_foreign_host_and_browser_requests(self):

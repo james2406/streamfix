@@ -5,14 +5,22 @@ import java.net.*;
 import java.util.*;
 
 final class Request {
-    enum Route { LOGIN, METADATA, PLAYBACK, OTHER }
+    enum Route {
+        LOGIN("GET"), METADATA("GET"), PLAYBACK("GET", "HEAD"), OTHER("GET");
+
+        final List<String> methods;
+
+        Route(String... methods) {
+            this.methods = Arrays.asList(methods);
+        }
+    }
 
     final Route route;
     private final String method;
     private final String path;
     private final Map<String, String> headers = new HashMap<>();
 
-    private Request(String method, String path) {
+    private Request(String method, String path) throws IOException {
         this.method = method;
         this.path = path;
         this.route = classify(path);
@@ -40,6 +48,7 @@ final class Request {
             String key = lines[i].substring(0, colon).toLowerCase(Locale.ROOT);
             String value = lines[i].substring(colon + 1).trim();
             if (value.contains("\r") || value.contains("\n")) throw new IOException();
+            if (key.equals("content-length") && !value.matches("[0-9]+")) throw new IOException();
             if (request.headers.put(key, value) != null && (key.equals("host")
                     || key.equals("content-length"))) throw new IOException();
         }
@@ -55,17 +64,19 @@ final class Request {
     }
 
     boolean allowed() {
-        return method.equals("GET") || (head() && route == Route.PLAYBACK);
+        return route.methods.contains(method);
     }
 
-    private static Route classify(String path) {
+    private static Route classify(String path) throws IOException {
         if (path.startsWith("/live/") || path.startsWith("/timeshift/")) return Route.PLAYBACK;
         String[] parts = path.split("[?]", 2);
         if (parts[0].equals("/xmltv.php")) return Route.METADATA;
         if (!parts[0].equals("/player_api.php")) return Route.OTHER;
         if (parts.length == 2) {
             for (String parameter : parts[1].split("&")) {
-                if (parameter.equals("action") || parameter.startsWith("action=")) return Route.METADATA;
+                int equals = parameter.indexOf('=');
+                String name = equals < 0 ? parameter : parameter.substring(0, equals);
+                if (URLDecoder.decode(name, "UTF-8").equals("action")) return Route.METADATA;
             }
         }
         return Route.LOGIN;
