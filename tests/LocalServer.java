@@ -5,7 +5,8 @@ public final class LocalServer {
         try (Relay server = new Relay(args[0])) {
             server.start();
             System.out.println("Ready");
-            System.in.read();
+            // Expose the same repair count shown on the TV without adding an HTTP route.
+            while (System.in.read() != -1) System.out.println(server.repairs.get());
         }
     }
 }

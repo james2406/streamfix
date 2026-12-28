@@ -2,20 +2,28 @@ package tv.streamfix;
 
 import java.io.*;
 import java.net.*;
-import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class Request {
-    private final String path;
+    enum Route {
+        LOGIN("GET"), METADATA("GET"), PLAYBACK("GET", "HEAD"), OTHER("GET");
 
+        final List<String> methods;
+
+        Route(String... methods) {
+            this.methods = Arrays.asList(methods);
+        }
+    }
+
+    final Route route;
+    private final String method;
+    private final String path;
     private final Map<String, String> headers = new HashMap<>();
 
-    final String method;
-    private byte[] form;
-
-    private Request(String method, String path) {
+    private Request(String method, String path) throws IOException {
         this.method = method;
         this.path = path;
+        this.route = classify(path);
     }
 
     static Request read(InputStream input) throws IOException {
@@ -28,8 +36,9 @@ final class Request {
             tail = (tail << 8) | b;
         }
         String[] lines = data.toString("ISO-8859-1").split("\r\n");
-        String[] line = lines[0].split(" ");
-        if (line.length != 3 || !line[0].matches("GET|HEAD|POST") || !line[1].startsWith("/")
+        String[] line = lines[0].split(" ", -1);
+        if (line.length != 3 || !line[0].matches("GET|HEAD|POST|PUT|DELETE|PATCH|OPTIONS|TRACE|CONNECT")
+                || !line[2].matches("HTTP/1[.][01]") || !line[1].startsWith("/")
                 || line[1].startsWith("//") || line[1].contains("\\") || line[1].contains("#"))
             throw new IOException();
         Request request = new Request(line[0], line[1]);
@@ -39,6 +48,7 @@ final class Request {
             String key = lines[i].substring(0, colon).toLowerCase(Locale.ROOT);
             String value = lines[i].substring(colon + 1).trim();
             if (value.contains("\r") || value.contains("\n")) throw new IOException();
+            if (key.equals("content-length") && !value.matches("[0-9]+")) throw new IOException();
             if (request.headers.put(key, value) != null && (key.equals("host")
                     || key.equals("content-length"))) throw new IOException();
         }
@@ -46,42 +56,45 @@ final class Request {
         if (!("127.0.0.1:" + Relay.PORT).equals(headers.get("host"))
                 || headers.containsKey("origin") || headers.containsKey("transfer-encoding")
                 || headers.containsKey("sec-fetch-site")) throw new IOException();
-        if (request.method.equals("POST")) {
-            int length = Integer.parseInt(headers.getOrDefault("content-length", "-1"));
-            if (length < 0 || length > 65536 || !headers.getOrDefault("content-type", "")
-                    .startsWith("application/x-www-form-urlencoded")) throw new IOException();
-            request.form = new byte[length];
-            new DataInputStream(input).readFully(request.form);
-        }
         return request;
     }
 
-    boolean login() {
-        return !method.equals("HEAD") && (path.equals("/player_api.php")
-                || path.startsWith("/player_api.php?")) && !path.contains("action=")
-                && (form == null || !new String(form, StandardCharsets.US_ASCII).contains("action="));
+    boolean head() {
+        return method.equals("HEAD");
+    }
+
+    boolean allowed() {
+        return route.methods.contains(method);
+    }
+
+    private static Route classify(String path) throws IOException {
+        if (path.startsWith("/live/") || path.startsWith("/timeshift/")) return Route.PLAYBACK;
+        String[] parts = path.split("[?]", 2);
+        if (parts[0].equals("/xmltv.php")) return Route.METADATA;
+        if (!parts[0].equals("/player_api.php")) return Route.OTHER;
+        if (parts.length == 2) {
+            for (String parameter : parts[1].split("&")) {
+                int equals = parameter.indexOf('=');
+                String name = equals < 0 ? parameter : parameter.substring(0, equals);
+                if (URLDecoder.decode(name, "UTF-8").equals("action")) return Route.METADATA;
+            }
+        }
+        return Route.LOGIN;
     }
 
     HttpURLConnection open(String origin) throws IOException {
         URL url = new URL(origin + path);
-        boolean post = form != null;
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
             try {
+                conn.setRequestMethod(method);
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(30000);
                 conn.setUseCaches(false);
                 conn.setInstanceFollowRedirects(false);
-                conn.setRequestMethod(post ? "POST" : method.equals("HEAD") ? "HEAD" : "GET");
                 conn.setRequestProperty("Accept-Encoding", "identity");
                 for (String key : new String[]{"range", "if-range", "user-agent", "accept"}) {
                     if (headers.containsKey(key)) conn.setRequestProperty(key, headers.get(key));
-                }
-                if (post) {
-                    conn.setDoOutput(true);
-                    conn.setFixedLengthStreamingMode(form.length);
-                    conn.setRequestProperty("Content-Type", headers.get("content-type"));
-                    try (OutputStream out = conn.getOutputStream()) { out.write(form); }
                 }
                 int status = conn.getResponseCode();
                 if (status != 301 && status != 302 && status != 303 && status != 307 && status != 308)
@@ -89,11 +102,9 @@ final class Request {
                 String location = conn.getHeaderField("Location");
                 if (location == null) throw new IOException();
                 URL next = new URL(url, location);
-                boolean sameServer = url.getAuthority().equalsIgnoreCase(next.getAuthority());
-                post = post && (status == 307 || status == 308);
                 if (next.getUserInfo() != null || next.getHost().isEmpty()
                         || !("https".equals(next.getProtocol()) || ("http".equals(next.getProtocol())
-                        && "http".equals(url.getProtocol()))) || (post && !sameServer)
+                        && "http".equals(url.getProtocol())))
                         || Relay.isSelf(next.getHost(), next.getPort()))
                     throw new IOException();
                 url = next;

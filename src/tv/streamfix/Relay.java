@@ -91,6 +91,11 @@ final class Relay implements Closeable {
                 status(out, 400, "Content-Length: 0\r\n");
                 return;
             }
+            if (!request.allowed()) {
+                String allow = String.join(", ", request.route.methods);
+                status(out, 405, "Content-Length: 0\r\nAllow: " + allow + "\r\n");
+                return;
+            }
             requests.incrementAndGet();
             HttpURLConnection upstream = null;
             boolean started = false;
@@ -99,8 +104,15 @@ final class Relay implements Closeable {
                 int code = upstream.getResponseCode();
                 if (code < 200) throw new IOException();
                 if (code >= 400) failures.incrementAndGet();
+                if (request.head()) {
+                    started = true;
+                    status(out, code, responseHeaders(upstream));
+                    return;
+                }
+                boolean loginResponse = code < 300 && request.route == Request.Route.LOGIN;
+                if (loginResponse && code == HttpURLConnection.HTTP_PARTIAL) throw new IOException();
                 InputStream body = code >= 400 ? upstream.getErrorStream() : upstream.getInputStream();
-                if (code == 200 && request.login() && body != null) {
+                if (loginResponse && body != null && code != HttpURLConnection.HTTP_NO_CONTENT) {
                     byte[] login = XtreamLogin.read(body, upstream.getContentEncoding());
                     started = true;
                     status(out, code, "Content-Type: application/json\r\nContent-Length: " + login.length + "\r\n");
@@ -108,8 +120,14 @@ final class Relay implements Closeable {
                 } else {
                     started = true;
                     status(out, code, responseHeaders(upstream));
-                    if (body != null && !request.method.equals("HEAD")) {
-                        Transport.copy(body, out, repairs, rangeStart(upstream));
+                    if (body != null) {
+                        if (code < 300 && request.route != Request.Route.METADATA) {
+                            Transport.copy(body, out, repairs);
+                        } else {
+                            byte[] buffer = new byte[32768];
+                            int n;
+                            while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+                        }
                     }
                 }
             } catch (IOException | RuntimeException error) {
@@ -124,18 +142,6 @@ final class Relay implements Closeable {
             // Expected when the player changes channel.
         } finally {
             clients.remove(client);
-        }
-    }
-
-    private static long rangeStart(HttpURLConnection upstream) {
-        String range = upstream.getHeaderField("Content-Range");
-        if (range == null || !range.startsWith("bytes ")) return -1;
-        int dash = range.indexOf('-');
-        if (dash <= 6) return -1;
-        try {
-            return Long.parseLong(range.substring(6, dash));
-        } catch (NumberFormatException invalid) {
-            return -1;
         }
     }
 
