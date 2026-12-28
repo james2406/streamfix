@@ -23,4 +23,4 @@ The [verification notes](README.md#test) distinguish Android 9 emulator checks f
 
 ## Upgrade
 
-Sign StreamFix 1.0.1 (`tv.streamfix`, version code 3) with the original release key. The code must exceed both public 1.0 (code 1) and experimental 1.0.1 (code 2). Verify each upgrade independently, preserving the provider origin, reboot preference and existing TiviMate playlist.
+Sign StreamFix 1.1.0 (`tv.streamfix`, version code 4) with the original release key. Verify in-place upgrades from public 1.0 (code 1) and test builds with codes 2 and 3. Preserve the provider origin, reboot preference and existing TiviMate playlist.

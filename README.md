@@ -2,7 +2,7 @@
 
 A small companion for TiviMate on a Fire TV Stick running Fire OS 7 or 8. It repairs misplaced H.264 access unit delimiters in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
 
-## What changed in 1.0.1
+## What changed in 1.1.0
 
 StreamFix now also repairs keyframes with one supplemental enhancement information (SEI) unit between the misplaced delimiter and the first picture slice. The SEI and all slices stay intact. The same repair applies after a catch-up seek.
 
@@ -10,11 +10,11 @@ After an unaligned retry, StreamFix [keeps the leading fragment and resumes repa
 
 ## Install on Fire TV
 
-**Until 1.0.1 is published, Downloader serves [v1.0](https://github.com/james2406/streamfix/releases/download/v1.0/StreamFix.apk).** The [Downloader code](https://aftv.news/1413222) points to the [latest published APK](https://github.com/james2406/streamfix/releases/latest/download/StreamFix.apk).
+**Until 1.1.0 is published, Downloader serves [v1.0](https://github.com/james2406/streamfix/releases/download/v1.0/StreamFix.apk).** The [Downloader code](https://aftv.news/1413222) points to the [latest published APK](https://github.com/james2406/streamfix/releases/latest/download/StreamFix.apk).
 
 Open **Downloader** on your Fire TV Stick, enter **1413222** and select **Go**. When the download finishes, select **Install**.
 
-**Updating an existing installation.** Check the release version before installing. Install the signed 1.0.1 APK (version code 3) over 1.0 (code 1) or experimental 1.0.1 (code 2) without uninstalling or clearing data. The experimental build has the same display name. Reopen StreamFix, check the saved server and **Resume after reboot** setting, then select **Start** if stopped. Keep using your existing local playlist.
+**Updating an existing installation.** Install the signed 1.1.0 APK (version code 4) over 1.0 or a test build with version code 2 or 3. Keep the existing app and its data in place. Reopen StreamFix, check the saved server and **Resume after reboot** setting, then select **Start** if stopped. Keep using your existing local playlist.
 
 ## Why the picture can freeze while audio continues
 
@@ -76,7 +76,7 @@ tools="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/36.0.0"
 "$tools/apksigner" verify --verbose --print-certs out/StreamFix.apk
 ```
 
-Expect `tv.streamfix`, version name `1.0.1`, version code `3` and minimum API `28`. Both signatures must verify with one signer and the same SHA-256 certificate digest.
+Expect `tv.streamfix`, version name `1.1.0`, version code `4` and minimum API `28`. Both signatures must verify with one signer and the same SHA-256 certificate digest.
 
 ### Install with ADB
 
@@ -92,7 +92,9 @@ adb -s YOUR_DEVICE shell dumpsys package tv.streamfix
 
 `./test.sh` runs the packet tests and desktop HTTP integration suite. It needs Python 3, FFmpeg with libx264, curl and shasum. It downloads a checksum-pinned JVM JSON library to stand in for Android's bundled org.json. FFmpeg generates two four-second 1080p25 test streams locally. The second includes picture timing SEI and two slices per picture. The tests deliberately misplace three delimiters in each stream and check that the relay restores the original bytes.
 
-See the [retry and compatibility checks](docs/research/issue-11-verification.md) for the current build. The [earlier verification report](docs/research/1.0.1-verification.md) covers upgrades from both previous versions and the original playback tests.
+On the Android 9 emulator, 1.1.0 passed all 19 HTTP checks. In-place upgrades from public 1.0 (code 1), 1.0.1 (codes 2 and 3) and experimental 1.0.2 (code 3) preserved the saved server and **Resume after reboot** setting.
+
+The [Fire TV retry checks](docs/research/issue-11-verification.md) and [original playback tests](docs/research/1.0.1-verification.md) used 1.0.1 test builds. The compiled code and resources in 1.1.0 match the 1.0.1 build at `de46e12` byte for byte.
 
 For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. The first command checks the Android API level. Expect `28` on Fire OS 7. The test provider on port 18787 redirects live and catch-up requests to a second server on port 18788. Remove all three mappings after the test.
 
