@@ -57,6 +57,14 @@ On 2026-12-28, before the range handling changes, a temporary desktop test serve
 
 “Missed” means the relay returned the original bytes with the misplaced AUD. The tests did not measure which ranges TiviMate requests or whether a missed repair causes a freeze on Fire TV.
 
+### Desktop verification after simplifying detection
+
+For [#8](https://github.com/james2406/streamfix/issues/8), `./test.sh` passed the packet suite and all 11 desktop HTTP tests. The packet tests verified the 563 and 564 byte boundary, each missing sync byte, a leading fragment and a trailing partial packet. Skipped responses recorded zero repairs.
+
+The synthetic provider returned HTTP 206 with the expected `Content-Range` and `Content-Length` for all three seeks. From byte 188 the relay matched the clean reference. From byte 57 it preserved the entire original response. It also preserved a 199-byte range containing 11 leading bytes and one complete affected packet.
+
+TiviMate [used byte ranges](#fire-tv-observations-on-2026-12-28) to seek and resume, so the relay still forwards them. The filter uses only the response bytes to decide whether to attempt repair.
+
 ### Checking the counters before the device test
 
 We added temporary counters to a copy of the experimental 1.0.1 relay (local commit `3df378e`). The counters distinguish three events.

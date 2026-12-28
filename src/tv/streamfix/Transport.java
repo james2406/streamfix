@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicLong;
 final class Transport {
     private static final int SIZE = 188;
 
-    static void copy(InputStream input, OutputStream output, AtomicLong repairs, long rangeStart) throws IOException {
+    static void copy(InputStream input, OutputStream output, AtomicLong repairs) throws IOException {
         byte[] data = new byte[32768];
         int used = 0;
         boolean probing = true;
@@ -19,17 +19,11 @@ final class Transport {
             if (probing) {
                 if (used < 3 * SIZE) continue;
                 probing = false;
-                int offset = 0;
-                while (offset < SIZE && (data[offset] != 0x47 || data[offset + SIZE] != 0x47
-                        || data[offset + 2 * SIZE] != 0x47)) offset++;
-                if (offset == SIZE) {
+                if (data[0] != 0x47 || data[SIZE] != 0x47 || data[2 * SIZE] != 0x47) {
                     output.write(data, 0, used);
                     while ((n = input.read(data)) != -1) output.write(data, 0, n);
                     return;
                 }
-                output.write(data, 0, offset);
-                used -= offset;
-                System.arraycopy(data, offset, data, 0, used);
             }
             int end = used - used % SIZE;
             for (int i = 0; i < end; i += SIZE) {
@@ -38,14 +32,6 @@ final class Transport {
             if (end > 0) output.write(data, 0, end);
             used -= end;
             System.arraycopy(data, end, data, 0, used);
-        }
-        // Short ranges can end before three sync bytes arrive. Use the server's
-        // absolute byte position and require the complete matching packet.
-        if (probing && rangeStart >= 0) {
-            int offset = (int) ((SIZE - rangeStart % SIZE) % SIZE);
-            for (int i = offset; i + SIZE <= used; i += SIZE) {
-                if (repair(data, i)) repairs.incrementAndGet();
-            }
         }
         if (used > 0) output.write(data, 0, used);
     }
