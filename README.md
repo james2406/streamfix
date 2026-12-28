@@ -10,7 +10,7 @@ After an unaligned retry, StreamFix [keeps the leading fragment and resumes repa
 
 ## Install on Fire TV
 
-**Until 1.1.0 is published, Downloader serves [v1.0](https://github.com/james2406/streamfix/releases/download/v1.0/StreamFix.apk).** The [Downloader code](https://aftv.news/1413222) points to the [latest published APK](https://github.com/james2406/streamfix/releases/latest/download/StreamFix.apk).
+**[Download StreamFix 1.1.0](https://github.com/james2406/streamfix/releases/download/v1.1.0/StreamFix.apk)** or use the [Downloader code](https://aftv.news/1413222) for the [latest published APK](https://github.com/james2406/streamfix/releases/latest/download/StreamFix.apk).
 
 Open **Downloader** on your Fire TV Stick, enter **1413222** and select **Go**. When the download finishes, select **Install**.
 
