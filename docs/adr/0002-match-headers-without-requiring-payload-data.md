@@ -19,7 +19,7 @@ The NAL headers establish the order, and the start codes locate the bytes to mov
 
 ## Desktop verification for [#7](https://github.com/james2406/streamfix/issues/7)
 
-On 2026-12-28, `./test.sh` passed the [packet suite](../../tests/PacketTest.java) and all 10 [HTTP tests](../../tests/http_test.py). Both layouts produced the expected bytes and one repair per affected keyframe. A second pass made zero repairs. The filter repaired packets when the first IDR header occupied the final byte of the TS packet or declared PES payload. Moving the header one byte beyond either limit left the input unchanged.
+On 2026-12-28, `./test.sh` passed the [packet suite](../../tests/PacketTest.java) and all 11 [HTTP tests](../../tests/http_test.py). Both layouts produced the expected bytes and one repair per affected keyframe. A second pass made zero repairs. The filter repaired packets when the first IDR header occupied the final byte of the TS packet or declared PES payload. Moving the header one byte beyond either limit left the input unchanged.
 
 The relay restored both generated live streams byte for byte, including the stream with picture timing SEI and two slices per picture. These desktop tests verify the output bytes. Decoder recovery requires a separate playback test.
 
