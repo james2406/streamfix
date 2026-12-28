@@ -87,9 +87,10 @@ class Provider(BaseHTTPRequestHandler):
         elif self.path == ARCHIVE and self.headers.get("Range") == f"bytes={KEY-11}-{KEY+187}":
             self.reply(BAD[KEY-11:KEY+188], "video/mp2t", 206,
                        **{"Content-Range": f"bytes {KEY-11}-{KEY+187}/{len(BAD)}"})
-        elif self.path == ARCHIVE and self.headers.get("Range") == "bytes=57-":
-            self.reply(BAD[57:], "application/octet-stream", 206,
-                       **{"Content-Range": f"bytes 57-{len(BAD)-1}/{len(BAD)}"})
+        elif self.path == ARCHIVE and self.headers.get("Range") in ("bytes=57-", "bytes=188-"):
+            start = 188 if self.headers["Range"] == "bytes=188-" else 57
+            self.reply(BAD[start:], "application/octet-stream", 206,
+                       **{"Content-Range": f"bytes {start}-{len(BAD)-1}/{len(BAD)}"})
         elif self.path == LOGIN + "&compress=1":
             data = gzip.compress(b'{"server_info":{"url":"cdn.invalid"}}')
             if self.headers.get("Range") == "bytes=0-15":
@@ -184,17 +185,26 @@ class Contract(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assert_video_matches(body, SEI_CLEAN)
 
-    def test_short_range_containing_one_complete_keyframe_packet(self):
-        status, _, body = request(ARCHIVE, Range=f"bytes={KEY-11}-{KEY+187}")
+    def test_short_range_passes_through(self):
+        status, headers, body = request(ARCHIVE, Range=f"bytes={KEY-11}-{KEY+187}")
         self.assertEqual(status, 206)
-        self.assertEqual(body, CLEAN[KEY-11:KEY+188])
+        self.assertEqual(headers["Content-Range"], f"bytes {KEY-11}-{KEY+187}/{len(BAD)}")
+        self.assertEqual(int(headers["Content-Length"]), 199)
+        self.assertEqual(body, BAD[KEY-11:KEY+188])
 
-    def test_range_seek_and_video_repair(self):
+    def test_unaligned_range_passes_through(self):
         status, headers, body = request(ARCHIVE, Range="bytes=57-")
         self.assertEqual(status, 206)
         self.assertEqual(headers["Content-Range"], f"bytes 57-{len(BAD)-1}/{len(BAD)}")
         self.assertEqual(int(headers["Content-Length"]), len(CLEAN)-57)
-        self.assert_video_matches(body, CLEAN[57:])
+        self.assert_video_matches(body, BAD[57:])
+
+    def test_aligned_range_seek_and_video_repair(self):
+        status, headers, body = request(ARCHIVE, Range="bytes=188-")
+        self.assertEqual(status, 206)
+        self.assertEqual(headers["Content-Range"], f"bytes 188-{len(BAD)-1}/{len(BAD)}")
+        self.assertEqual(int(headers["Content-Length"]), len(CLEAN)-188)
+        self.assert_video_matches(body, CLEAN[188:])
 
     def test_login_preserves_auth_and_routes_playback_locally(self):
         status, _, body = request(LOGIN, **{"Accept-Encoding": "gzip"})
