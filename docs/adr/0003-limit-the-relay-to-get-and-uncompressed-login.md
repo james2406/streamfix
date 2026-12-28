@@ -5,8 +5,11 @@ TiviMate 6.0.0 loaded a [new test playlist](../research/repair-policies.md#initi
 | Behaviour | Decision | Why |
 | --- | --- | --- |
 | GET login and server metadata rewriting | Keep | TiviMate used GET to authenticate. The rewritten server address routes playback through StreamFix. |
-| Form POST and HEAD | Remove | Setup, refresh, guide requests and playback all worked with GET. |
-| Gzip login decompression | Remove | The provider honoured the request for uncompressed data. If a provider sends a compressed login anyway, the relay returns HTTP 502 because it cannot rewrite the server address. |
+| Form POST | Remove | TiviMate sent credentials by GET during setup and refresh. Neither required reading a form or replaying it across redirects. |
+| HEAD | Remove | TiviMate loaded the playlist, fetched the guide and played streams without a separate headers-only request. |
+| Gzip login decompression | Remove | The provider honoured the request for uncompressed data during refresh. The synthetic provider also sent an uncompressed login during setup. |
 | HTTP redirects | Keep | All five playback requests in the refresh test followed redirects to another server. |
 
-These observations cover one provider. A provider that requires a different login method or compression falls outside this scope.
+The [HTTP tests](../../tests/http_test.py) check that the relay rejects HEAD and POST locally with HTTP 400 and requests uncompressed responses even when the client accepts gzip. A compressed successful login response cannot be rewritten, so the relay returns HTTP 502 with an empty body.
+
+The setup test stopped before saving the playlist. The refresh and playback observations cover one real provider. Providers that require a different login method or compression fall outside this scope.

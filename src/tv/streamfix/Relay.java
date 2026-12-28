@@ -99,16 +99,21 @@ final class Relay implements Closeable {
                 int code = upstream.getResponseCode();
                 if (code < 200) throw new IOException();
                 if (code >= 400) failures.incrementAndGet();
+                boolean loginResponse = code < 300 && request.login();
+                if (loginResponse) {
+                    String encoding = upstream.getContentEncoding();
+                    if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException();
+                }
                 InputStream body = code >= 400 ? upstream.getErrorStream() : upstream.getInputStream();
-                if (code == 200 && request.login() && body != null) {
-                    byte[] login = XtreamLogin.read(body, upstream.getContentEncoding());
+                if (code == 200 && loginResponse && body != null) {
+                    byte[] login = XtreamLogin.read(body);
                     started = true;
                     status(out, code, "Content-Type: application/json\r\nContent-Length: " + login.length + "\r\n");
                     out.write(login);
                 } else {
                     started = true;
                     status(out, code, responseHeaders(upstream));
-                    if (body != null && !request.method.equals("HEAD")) {
+                    if (body != null) {
                         Transport.copy(body, out, repairs);
                     }
                 }
