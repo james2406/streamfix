@@ -15,7 +15,13 @@ A [keyframe repair](../../GLOSSARY.md) moves the misplaced AUD ahead of the SPS 
 | Check the length or contents of SPS, PPS or SEI payloads | Omit | The headers identify the sequence. We found no evidence that inspecting the payloads prevents a playback failure or protects a packet boundary. |
 | Validate H.264 reference flags separately | Omit | The flags do not locate the misplaced AUD. We found no evidence that rejecting a match on this basis prevents an incorrect repair. |
 
-An otherwise matching sequence can qualify even when the next start code immediately follows an SPS, PPS or SEI header. This reverses the [v1.0 decision to skip empty parameter sets](../../REVIEW.md#spec). The exact AUD requirement still applies.
+The NAL headers establish the order, and the start codes locate the bytes to move. The filter leaves the SPS, PPS and optional SEI intact, so it has no need to distinguish their payload data from padding or check trailing bits. The next start code can immediately follow any of those headers. This reverses the [v1.0 decision to skip empty parameter sets](../../REVIEW.md#spec). The exact AUD requirement still applies.
+
+## Desktop verification for [#7](https://github.com/james2406/streamfix/issues/7)
+
+On 2026-12-28, `./test.sh` passed the [packet suite](../../tests/PacketTest.java) and all 10 [HTTP tests](../../tests/http_test.py). Both layouts produced the expected bytes and one repair per affected keyframe. A second pass made zero repairs. The filter repaired packets when the first IDR header occupied the final byte of the TS packet or declared PES payload. Moving the header one byte beyond either limit left the input unchanged.
+
+The relay restored both generated live streams byte for byte, including the stream with picture timing SEI and two slices per picture. These desktop tests verify the output bytes. Decoder recovery requires a separate playback test.
 
 ## Catch-up playback
 

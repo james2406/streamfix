@@ -31,7 +31,7 @@ public final class PacketTest {
         return data.toByteArray();
     }
 
-    static void check(byte[] input, byte[] expected, int changes, int chunk) throws IOException {
+    static byte[] check(byte[] input, byte[] expected, int changes, int chunk) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         AtomicLong count = new AtomicLong();
         Transport.copy(new ByteArrayInputStream(input) {
@@ -39,53 +39,75 @@ public final class PacketTest {
                 return super.read(b, off, Math.min(chunk, len));
             }
         }, output, count, -1);
-        if (!Arrays.equals(expected, output.toByteArray()) || count.get() != changes)
+        byte[] actual = output.toByteArray();
+        if (!Arrays.equals(expected, actual) || count.get() != changes)
             throw new AssertionError("Wrong bytes or count with chunk " + chunk + ", repairs " + count);
+        return actual;
     }
 
     public static void main(String[] args) throws IOException {
-        check(stream(BAD), stream(GOOD), 1, 13);
+        byte[] repaired = check(stream(BAD), stream(GOOD), 1, 13);
+        check(repaired, repaired, 0, 13);
         String slices = IDR + "00000001654221";
-        check(stream(SPS + PPS + AUD + SEI + slices),
+        byte[] repairedWithSei = check(stream(SPS + PPS + AUD + SEI + slices),
                 stream(AUD + SPS + PPS + SEI + slices), 1, 1);
+        check(repairedWithSei, repairedWithSei, 0, 13);
         String shortAud = "0000010910";
         String fourByteSei = "00" + SEI;
         check(stream(SPS + PPS + shortAud + fourByteSei + IDR),
                 stream(shortAud + SPS + PPS + fourByteSei + IDR), 1, 188);
-        byte[] repaired = stream(AUD + SPS + PPS + SEI + slices);
-        check(repaired, repaired, 0, 13);
         String emptySei = "00000106";
         String seiWithRefIdc = "0000012601013080";
         String nonIdr = "000001418854";
         String filler = "0000010cff80";
-        for (String afterAud : new String[]{emptySei + IDR, emptySei + "0000" + IDR,
-                seiWithRefIdc + IDR, SEI, SEI + nonIdr + IDR, SEI + SEI + IDR, filler + IDR}) {
+        for (String sei : new String[]{emptySei, emptySei + "0000", seiWithRefIdc}) {
+            check(stream(SPS + PPS + AUD + sei + IDR),
+                    stream(AUD + SPS + PPS + sei + IDR), 1, 7);
+        }
+        for (String afterAud : new String[]{SEI, SEI + nonIdr + IDR, SEI + SEI + IDR, filler + IDR}) {
             byte[] data = stream(SPS + PPS + AUD + afterAud);
             check(data, data, 0, 7);
         }
-        for (String pattern : new String[]{GOOD, SPS + PPS + IDR, SPS + PPS + AUD,
-                SPS + PPS + "0000010930" + IDR, BAD.replace("658854", "418854")})
+        for (String pattern : new String[]{SPS + PPS + IDR, SPS + PPS + AUD,
+                SPS + PPS + "0000010930" + IDR, SPS + PPS + "0000012910" + IDR,
+                SPS + PPS + AUD + nonIdr, filler + BAD})
             check(stream(pattern), stream(pattern), 0, 7);
-        for (String header : new String[]{"47c10130", "474101b0", "47410130ff", "47010130",
-                HEADER.replace("01e0", "01c0"), HEADER.replace("808005", "8080ff")}) {
+        for (String header : new String[]{
+                HEADER.replace("4741", "47c1"),     // transport error
+                HEADER.replace("0130", "01b0"),     // scrambled
+                HEADER.replace("3003", "30ff"),     // adaptation field overrun
+                HEADER.replace("4741", "4701"),     // continuation packet
+                HEADER.replace("01e0", "01c0"),     // audio PES
+                HEADER.replace("808005", "8080ff")  // PES header overrun
+        }) {
             byte[] data = stream(BAD);
             System.arraycopy(packet(header + BAD), 0, data, 188, 188);
             check(data, data, 0, 2);
         }
-        for (String pattern : new String[]{"00000167" + PPS + AUD + IDR,
-                SPS + "00000168" + AUD + IDR})
-            check(stream(pattern), stream(pattern), 0, 13);
+        String headerOnlySets = "00000107" + "0000000108";
+        String idrWithoutRef = "000001058854";
+        check(stream(headerOnlySets + AUD + idrWithoutRef),
+                stream(AUD + headerOnlySets + idrWithoutRef), 1, 13);
         byte[] bounded = stream(BAD);
         bounded[PES_LENGTH_LOW] = 10; // PES ends two bytes into the parameter sets.
         check(bounded, bounded, 0, 13);
-        // The IDR start code fits, but its NAL header is outside the declared PES.
+        // A declared PES ending with the first IDR header qualifies. One byte less does not.
         String prefix = SPS + PPS + AUD + SEI;
-        byte[] truncated = stream(prefix + IDR);
-        truncated[PES_LENGTH_LOW] = (byte) (8 + prefix.length() / 2 + 3);
-        check(truncated, truncated, 0, 13);
-        // The same boundary at the end of the TS packet, with the next packet buffered.
-        String padding = "ff".repeat(188 - (HEADER + prefix).length() / 2 - 3);
-        byte[] split = stream(prefix + padding + "000001");
+        String corrected = AUD + SPS + PPS + SEI;
+        byte[] limited = stream(prefix + IDR);
+        byte[] expectedLimited = stream(corrected + IDR);
+        limited[PES_LENGTH_LOW] = expectedLimited[PES_LENGTH_LOW] = (byte) (8 + prefix.length() / 2 + 4);
+        check(limited, expectedLimited, 1, 13);
+        limited[PES_LENGTH_LOW]--;
+        check(limited, limited, 0, 13);
+        // The slice can continue in the next packet if its header fits in this one.
+        String padding = "ff".repeat(188 - (HEADER + prefix).length() / 2 - 4);
+        String lastHeader = padding + "00000165";
+        check(stream(prefix + lastHeader), stream(corrected + lastHeader), 1, 8192);
+        // Buffer a real IDR header one byte beyond the last complete packet.
+        byte[] split = Arrays.copyOf(stream(""), 3 * 188 + 1);
+        System.arraycopy(packet(HEADER + prefix + padding + "ff000001"), 0, split, 2 * 188, 188);
+        split[3 * 188] = 0x65;
         check(split, split, 0, 8192);
         byte[] nonTs = stream(BAD);
         nonTs[0] = 0;
