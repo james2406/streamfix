@@ -90,7 +90,7 @@ adb -s YOUR_DEVICE shell dumpsys package tv.streamfix
 
 `./test.sh` runs the packet tests and desktop HTTP integration suite. It needs Python 3, FFmpeg with libx264, curl and shasum. It downloads a checksum-pinned JVM JSON library to stand in for Android's bundled org.json. FFmpeg generates two four-second 1080p25 test streams locally. The second includes picture timing SEI and two slices per picture. The tests deliberately misplace three delimiters in each stream and check that the relay restores the original bytes.
 
-On 2026-12-28 the signed 1.0.1 APK passed the [release checks](#verify-the-release-apk). The same source passed the packet suite and all 14 desktop HTTP tests. The HTTP tests cover login and rejection cases, guide access, redirects, both live layouts, aligned catch-up repair and unchanged short and unaligned ranges. These checks leave installed upgrades and decoder behaviour to device testing.
+The [1.0.1 verification report](docs/research/1.0.1-verification.md) covers both upgrade paths, the signed APK, packet tests and TiviMate playback. All 14 HTTP tests passed on the desktop and through the installed service on Android 9 and Fire OS 8.
 
 For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. The first command checks the Android API level. Expect `28` on Fire OS 7. Forward only for this test and remove both mappings afterwards.
 
@@ -109,4 +109,4 @@ adb -s YOUR_DEVICE reverse --remove tcp:18787
 
 On the Android Studio emulator, skip both `adb reverse` commands and use `http://10.0.2.2:18787` as the test provider. This reaches the host directly. Keep the `adb forward` mapping for the test client.
 
-Earlier Fire OS 7 compatibility checks used an Android 9 emulator. Testing on a physical Fire OS 7 stick is still pending. These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.
+Automatic startup after reboot was tested on the Android 9 emulator. A physical Fire OS 7 stick and recovery after a Fire TV reboot remain unverified. The synthetic HTTP client tests leave TiviMate untouched. Testing the decoder requires a separate playback check in TiviMate.
