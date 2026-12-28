@@ -91,6 +91,11 @@ final class Relay implements Closeable {
                 status(out, 400, "Content-Length: 0\r\n");
                 return;
             }
+            if (!request.allowed()) {
+                String allow = request.route == Request.Route.PLAYBACK ? "GET, HEAD" : "GET";
+                status(out, 405, "Content-Length: 0\r\nAllow: " + allow + "\r\n");
+                return;
+            }
             requests.incrementAndGet();
             HttpURLConnection upstream = null;
             boolean started = false;
@@ -99,15 +104,16 @@ final class Relay implements Closeable {
                 int code = upstream.getResponseCode();
                 if (code < 200) throw new IOException();
                 if (code >= 400) failures.incrementAndGet();
-                boolean loginResponse = code < 300 && request.login();
-                if (loginResponse) {
-                    if (code == HttpURLConnection.HTTP_PARTIAL) throw new IOException();
-                    String encoding = upstream.getContentEncoding();
-                    if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException();
+                if (request.head()) {
+                    started = true;
+                    status(out, code, responseHeaders(upstream));
+                    return;
                 }
+                boolean loginResponse = code < 300 && request.route == Request.Route.LOGIN;
+                if (loginResponse && code == HttpURLConnection.HTTP_PARTIAL) throw new IOException();
                 InputStream body = code >= 400 ? upstream.getErrorStream() : upstream.getInputStream();
                 if (loginResponse && body != null && code != HttpURLConnection.HTTP_NO_CONTENT) {
-                    byte[] login = XtreamLogin.read(body);
+                    byte[] login = XtreamLogin.read(body, upstream.getContentEncoding());
                     started = true;
                     status(out, code, "Content-Type: application/json\r\nContent-Length: " + login.length + "\r\n");
                     out.write(login);
@@ -115,7 +121,13 @@ final class Relay implements Closeable {
                     started = true;
                     status(out, code, responseHeaders(upstream));
                     if (body != null) {
-                        Transport.copy(body, out, repairs);
+                        if (code < 300 && request.route != Request.Route.METADATA) {
+                            Transport.copy(body, out, repairs);
+                        } else {
+                            byte[] buffer = new byte[32768];
+                            int n;
+                            while ((n = body.read(buffer)) != -1) out.write(buffer, 0, n);
+                        }
                     }
                 }
             } catch (IOException | RuntimeException error) {

@@ -11,11 +11,12 @@ A [keyframe repair](../../GLOSSARY.md) moves the misplaced AUD ahead of the SPS 
 | Respect the packet boundary and the declared video payload length | Keep | Bytes beyond either boundary could make an incomplete sequence appear to match. |
 | Require the sequence at the start of a video PES payload | Keep | Similar bytes in audio, metadata or the middle of a picture must pass through unchanged. |
 | Require the exact AUD bytes `09 10` | Keep | These bytes identify the delimiter seen in the affected streams. Accepting other values would extend the repair to unverified cases. |
-| Require the first IDR header | Keep | It identifies the keyframe that follows the parameter sets. The filter can make this decision without reading the picture data. |
-| Check the length or contents of SPS, PPS or SEI payloads | Omit | The headers identify the sequence. We found no evidence that inspecting the payloads prevents a playback failure or protects a packet boundary. |
-| Validate H.264 reference flags separately | Omit | The flags do not locate the misplaced AUD. We found no evidence that rejecting a match on this basis prevents an incorrect repair. |
+| Require the IDR header | Keep | Its last byte can coincide with the packet or declared PES boundary. The slice data may continue elsewhere. |
+| Check NAL headers and minimum sizes | Restore | Header-only matches can lack the required settings. Reject contradictions visible without decoding. |
 
-The NAL headers establish the order, and the start codes locate the bytes to move. The filter leaves the SPS, PPS and optional SEI intact, so it has no need to distinguish their payload data from padding or check trailing bits. The next start code can immediately follow any of those headers. This reverses the [v1.0 decision to skip empty parameter sets](../../REVIEW.md#spec). The exact AUD requirement still applies.
+For SPS, PPS and IDR require a nonzero reference field. Require zero for AUD and SEI. Reject the forbidden bit on every unit. Count at least five bytes after the SPS header, three after the PPS header and three after an optional SEI header. Count internal zeros and the stop byte. Ignore trailing zero padding when measuring and preserve it in the output.
+
+The [packet tests](../../tests/PacketTest.java) vary the reference field and forbidden bit independently for each unit.
 
 ## Desktop verification for [#7](https://github.com/james2406/streamfix/issues/7)
 
@@ -25,14 +26,17 @@ The relay restored both generated live streams byte for byte, including the stre
 
 ## Catch-up playback
 
-Catch-up is a core requirement. Live and catch-up playback use the same keyframe repair. Once the filter has 564 bytes, it checks for sync bytes at offsets 0, 188 and 376.
+Catch-up is a core requirement. Live and catch-up playback use the same streaming filter. Wait for 564 bytes across as many network reads as needed. If the response ends sooner, forward it unchanged, even if it contains a complete affected packet. Otherwise search the first 188 possible starting positions for three sync bytes 188 bytes apart. Preserve the leading fragment, repair eligible complete packets and leave any partial tail intact. If the search fails, pass the response through unchanged.
 
 | Behaviour | Decision | Why |
 | --- | --- | --- |
 | Forward HTTP byte ranges | Keep | TiviMate used ranges when seeking and resuming playback. |
-| Use `Content-Range` to repair a response too short for the normal sync check | Remove | The fallback repaired a generated test case but was never needed in the Fire TV test. Pass these short responses through unchanged. |
-| Search past the first byte for a packet boundary | Remove | Every response in the Fire TV test started on a packet boundary. If the sync check fails, the whole response passes through unchanged. |
+| Use `Content-Range` to repair a response too short for the normal sync check | Keep removed | The fallback restored reference bytes but assumed packet alignment at byte zero of the recording. The short-response trials in [#11](https://github.com/james2406/streamfix/issues/11) found no playback improvement. We accept missed repairs on short responses to keep one way of identifying packets. |
+| Search past the first byte for a packet boundary | Restore | TiviMate retried partway through a packet in a controlled interruption test. Skipping repair for the rest of the response caused a reproducible freeze. |
+| Expand HTTP ranges to reconstruct partial packets | Omit | Resuming repair at the next complete packet prevented the observed freeze. Reconstructing the join would also require interpreting and rewriting range responses. |
 
-The [HTTP tests](../../tests/http_test.py) verify that aligned seeks still receive repairs and that short and unaligned ranges pass through unchanged. The same rules apply to live streams. A [desktop comparison](../research/repair-policies.md#catch-up-test-results) isolated the effect of each check.
+### Evidence and implementation status
+
+The [HTTP tests](../../tests/http_test.py) compare a redirected retry with the original fragment and the repaired suffix. The [device comparison](../research/issue-11-verification.md) measures frame presentation separately from the byte comparison. A [desktop comparison](../research/repair-policies.md#catch-up-test-results) isolated the effect of each earlier check.
 
 The [Fire TV test](../research/repair-policies.md#fire-tv-observations-on-2026-12-28) confirmed that TiviMate requested byte ranges during catch-up. All 28 range responses started on packet boundaries. None used the short-range fallback.

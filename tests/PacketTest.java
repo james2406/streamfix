@@ -5,8 +5,8 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicLong;
 
 public final class PacketTest {
-    static final String SPS = "0000000167640028";
-    static final String PPS = "00000168deadbeef";
+    static final String SPS = "0000000167640028ac80";
+    static final String PPS = "00000168de0080";
     static final String AUD = "000000010910";
     static final String SEI = "0000010601013080";
     static final String IDR = "000001658854";
@@ -68,14 +68,36 @@ public final class PacketTest {
         checkSingleRepair(SPS + PPS, shortAud, fourByteSei + IDR, 188);
     }
 
-    static void headerOnlyMatches() throws IOException {
-        String emptySei = "00000106";
-        String seiWithRefIdc = "0000012601013080";
-        for (String sei : new String[]{emptySei, emptySei + "0000", seiWithRefIdc})
-            checkSingleRepair(SPS + PPS, AUD, sei + IDR, 7);
-        String headerOnlySets = "00000107" + "0000000108";
-        String idrWithoutRef = "000001058854";
-        checkSingleRepair(headerOnlySets, AUD, idrWithoutRef, 13);
+    static void unitSizes() throws IOException {
+        // A zero-data SEI message still has a type, size and stop byte.
+        checkSingleRepair(SPS + "0000" + PPS + "0000", AUD, "000001060300800000" + IDR, 1);
+        for (String body : new String[]{"", "80", "640028ac", "640028ac000000"})
+            unchanged("0000000167" + body + PPS + AUD + IDR);
+        for (String body : new String[]{"", "80", "de80", "de80000000"}) {
+            unchanged(SPS + "00000168" + body + AUD + IDR);
+            unchanged(SPS + PPS + AUD + "00000106" + body + IDR);
+        }
+    }
+
+    static void unchanged(String payload) throws IOException {
+        byte[] data = stream(payload);
+        check(data, data, 0, 7);
+    }
+
+    static void nalHeaders() throws IOException {
+        for (String ref : new String[]{"2", "4", "6"}) {
+            String sets = "00000001" + ref + "7640028ac80" + "000001" + ref + "8de0080";
+            checkSingleRepair(sets, AUD, SEI + "000001" + ref + "58854", 13);
+            unchanged(SPS + PPS + AUD + "000001" + ref + "601013080" + IDR);
+        }
+        // Change just the forbidden bit or reference field of one NAL at a time.
+        String candidate = SPS + PPS + AUD + SEI + IDR;
+        for (String header : new String[]{"67", "68", "09", "06", "65"}) {
+            int value = Integer.parseInt(header, 16);
+            int wrongRef = (value & 0x60) == 0 ? value | 0x20 : value & 0x1f;
+            for (int invalid : new int[]{value | 0x80, wrongRef})
+                unchanged(candidate.replace("01" + header, String.format("01%02x", invalid)));
+        }
     }
 
     static void unsupportedLayouts() throws IOException {
@@ -155,13 +177,17 @@ public final class PacketTest {
         }
         // A complete matching packet is insufficient without the full three-packet probe.
         byte[] shortData = Arrays.copyOf(stream(BAD), 3 * 188 - 1);
-        // Even a single byte before three complete packets prevents repair.
         byte[] aligned = stream(BAD);
-        byte[] unaligned = new byte[aligned.length + 1];
-        System.arraycopy(aligned, 0, unaligned, 1, aligned.length);
         for (int chunk : new int[]{1, 13, 187, 188, 8192}) {
             check(shortData, shortData, 0, chunk);
-            check(unaligned, unaligned, 0, chunk);
+            for (int offset : new int[]{1, 187}) {
+                byte[] retry = new byte[564];
+                Arrays.fill(retry, 0, offset, (byte) 0xaa);
+                System.arraycopy(aligned, 0, retry, offset, retry.length - offset);
+                byte[] expected = retry.clone();
+                System.arraycopy(stream(GOOD), 0, expected, offset, retry.length - offset);
+                check(retry, expected, 1, chunk);
+            }
             check(aligned, stream(GOOD), 1, chunk);
             // The final header sequence fits, but its packet is one byte short.
             check(withAffectedTail(aligned, 187), withAffectedTail(stream(GOOD), 187), 1, chunk);
@@ -170,7 +196,8 @@ public final class PacketTest {
 
     public static void main(String[] args) throws IOException {
         supportedLayouts();
-        headerOnlyMatches();
+        unitSizes();
+        nalHeaders();
         unsupportedLayouts();
         invalidPacketHeaders();
         scrambledPackets();

@@ -51,6 +51,14 @@ ARCHIVE = "/timeshift/demo/test/60/2000-01-01:00-00/101.ts"
 
 
 class Handler(BaseHTTPRequestHandler):
+    methods = []
+
+    def parse_request(self):
+        if not super().parse_request():
+            return False
+        self.methods.append(self.command)
+        return True
+
     def log_message(self, *args):
         pass
 
@@ -61,10 +69,14 @@ class Handler(BaseHTTPRequestHandler):
         for key, value in headers.items():
             self.send_header(key, value)
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
 
 class Edge(Handler):
+    def do_HEAD(self):
+        self.reply(BAD, "video/mp2t", **{"Accept-Ranges": "bytes"})
+
     def do_GET(self):
         if self.path == "/edge/101.ts?token=sample":
             self.reply(BAD, "video/mp2t")
@@ -74,8 +86,11 @@ class Edge(Handler):
         elif self.path == "/edge/archive.ts" and self.headers.get("Range") == f"bytes={KEY-11}-{KEY+187}":
             self.reply(BAD[KEY-11:KEY+188], "video/mp2t", 206,
                        **{"Content-Range": f"bytes {KEY-11}-{KEY+187}/{len(BAD)}"})
-        elif self.path == "/edge/archive.ts" and self.headers.get("Range") in ("bytes=57-", "bytes=188-"):
-            start = 188 if self.headers["Range"] == "bytes=188-" else 57
+        elif self.path == "/edge/archive.ts" and self.headers.get("Range") == f"bytes={KEY+37}-{len(BAD)-12}":
+            self.reply(BAD[KEY+37:-11], "video/mp2t", 206,
+                       **{"Content-Range": f"bytes {KEY+37}-{len(BAD)-12}/{len(BAD)}"})
+        elif self.path == "/edge/archive.ts" and self.headers.get("Range") == "bytes=188-":
+            start = 188
             self.reply(BAD[start:], "application/octet-stream", 206,
                        **{"Content-Range": f"bytes {start}-{len(BAD)-1}/{len(BAD)}"})
         else:
@@ -83,6 +98,12 @@ class Edge(Handler):
 
 
 class Provider(Handler):
+    def do_HEAD(self):
+        if self.path == SEI_LIVE:
+            self.reply(b"unavailable", "text/plain", 503, **{"Retry-After": "30"})
+        else:
+            self.do_GET()
+
     def edge_url(self, path):
         # The emulator reaches the host at 10.0.2.2, ADB reverse uses loopback.
         host = self.headers["Host"].split(":")[0]
@@ -101,6 +122,8 @@ class Provider(Handler):
                     self.wfile.write(block)
                     sent += len(block)
                     time.sleep(max(0, start + sent * 4 / len(BAD) - time.monotonic()))
+        elif self.path in ("/xmltv.php?guide=1", LOGIN + "&action=test", "/video", "/failed"):
+            self.reply(BAD, "video/mp2t", 403 if self.path == "/failed" else 200)
         elif self.path == "/xmltv.php":
             self.reply(b"<tv>demo</tv>", "text/xml")
         elif self.path == LOGIN + "&action=get_live_streams":
@@ -124,11 +147,29 @@ class Provider(Handler):
             result = {"user_info": {"auth": 1}, "server_info": {
                 "url": "cdn.invalid", "port": "8080", "server_protocol": "https",
                 "http_port": "8080", "https_port": "443", "timezone": "UTC"}}
+            if "&auth=0" in self.path:
+                result["user_info"]["auth"] = 0
             data = json.dumps(result).encode()
+            if "&unfamiliar=1" in self.path:
+                data = b' { "server_info": null, "message": "denied" } '
+            if "&invalid=1" in self.path:
+                data = b"login unavailable"
+            if "&limit=1" in self.path:
+                data = data.ljust(1024 * 1024 + int("&over=1" in self.path))
             headers = {}
             if "&compress=1" in self.path:
                 data = gzip.compress(data)
                 headers["Content-Encoding"] = "gzip"
+            if "&broken=1" in self.path:
+                data = data[:-3]
+            if "&unsupported=1" in self.path:
+                headers["Content-Encoding"] = "br"
+            if "&truncated=1" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data) + 10))
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if self.headers.get("Range") == "bytes=0-15":
                 headers["Content-Range"] = f"bytes 0-15/{len(data)}"
                 self.reply(data[:16], "application/json", 206, **headers)
@@ -145,7 +186,9 @@ def request(path, method="GET", body=None, **headers):
     try:
         conn.request(method, path, body=body, headers=headers)
         response = conn.getresponse()
-        return response.status, response.headers, response.read()
+        # HTTPResponse.read() hides any stray bytes after HEAD headers.
+        data = response.fp.read() if method == "HEAD" else response.read()
+        return response.status, response.headers, data
     finally:
         conn.close()
 
@@ -154,10 +197,31 @@ class Contract(unittest.TestCase):
     def assert_video_matches(self, body, reference):
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(reference).digest())
 
-    def test_reject_compressed_login(self):
-        for path in (LOGIN, LOGIN + "&status=203"):
-            with self.subTest(path=path):
-                status, _, body = request(path + "&compress=1")
+    def test_gzip_login(self):
+        self.assert_local_login(LOGIN + "&compress=1", 200)
+        self.assert_local_login(LOGIN + "&status=203&compress=1", 203)
+
+    def test_decoded_login_limit(self):
+        for suffix in ("", "&compress=1"):
+            path = LOGIN + suffix + "&limit=1"
+            self.assert_local_login(path, 200)
+            status, _, body = request(path + "&over=1")
+            self.assertEqual((status, body), (502, b""))
+
+    def test_preserve_unfamiliar_logins_and_authentication_failures(self):
+        for suffix in ("", "&compress=1"):
+            self.assert_local_login(LOGIN + suffix + "&auth=0", 200, auth=0)
+            for query, expected in [("&invalid=1", b"login unavailable"),
+                                    ("&unfamiliar=1", b' { "server_info": null, "message": "denied" } ')]:
+                status, headers, body = request(LOGIN + suffix + query)
+                self.assertEqual((status, body), (200, expected))
+                self.assertIsNone(headers["Content-Encoding"])
+                self.assertEqual(int(headers["Content-Length"]), len(expected))
+
+    def test_incomplete_or_unsupported_login(self):
+        for suffix in ("&truncated=1", "&compress=1&broken=1", "&unsupported=1"):
+            with self.subTest(suffix=suffix):
+                status, _, body = request(LOGIN + suffix)
                 self.assertEqual((status, body), (502, b""))
 
     def test_reject_partial_login(self):
@@ -171,24 +235,52 @@ class Contract(unittest.TestCase):
             with self.subTest(suffix=suffix):
                 self.assert_local_login(LOGIN + suffix, 200)
             with self.subTest(suffix=suffix, compressed=True):
-                status, _, body = request(LOGIN + suffix + "&compress=1")
-                self.assertEqual((status, body), (502, b""))
+                self.assert_local_login(LOGIN + suffix + "&compress=1", 200)
         status, _, body = request(LOGIN + "&action=get_live_info")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["server_info"]["url"], "cdn.invalid")
+
+    def test_only_successful_unclassified_gets_receive_video_repair(self):
+        for path, code in [("/xmltv.php?guide=1", 200), (LOGIN + "&action=test", 200),
+                           ("/failed", 403), ("/video", 200)]:
+            with self.subTest(path=path):
+                status, _, body = request(path)
+                self.assertEqual(status, code)
+                self.assert_video_matches(body, CLEAN if path == "/video" else BAD)
 
     def test_metadata_and_guide(self):
         self.assertEqual(request(LOGIN + "&action=get_live_streams")[2], b'[{"stream_id":101}]')
         self.assertEqual(request("/xmltv.php")[2], b"<tv>demo</tv>")
         self.assertEqual(request("/missing")[0], 404)
 
-    def test_reject_head(self):
-        self.assertEqual(request("/xmltv.php", "HEAD")[0], 400)
+    def test_playback_head(self):
+        for path, hops in [(LIVE, 2), (ARCHIVE, 2), (ARCHIVE + "?redirects=5", 6)]:
+            Handler.methods.clear()
+            status, headers, body = request(path, "HEAD")
+            self.assertEqual((status, body), (200, b""))
+            self.assertEqual(headers["Accept-Ranges"], "bytes")
+            self.assertEqual(int(headers["Content-Length"]), len(BAD))
+            self.assertEqual(Handler.methods, ["HEAD"] * hops)
+        self.assertEqual(request(ARCHIVE + "?redirects=6", "HEAD")[0], 502)
+        Handler.methods.clear()
+        status, headers, body = request(SEI_LIVE, "HEAD")
+        self.assertEqual((status, headers["Retry-After"], body), (503, "30", b""))
+        self.assertEqual(Handler.methods, ["HEAD"])
 
-    def test_reject_form_login(self):
-        status, _, body = request("/player_api.php", "POST", LOGIN.split("?")[1],
-                                  **{"Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual((status, body), (400, b""))
+    def test_disallowed_methods_stay_local(self):
+        Handler.methods.clear()
+        for path in (LOGIN, LOGIN + "&action=test", "/xmltv.php", "/video"):
+            status, headers, body = request(path, "HEAD")
+            self.assertEqual((status, headers["Allow"], body), (405, "GET", b""))
+        status, headers, body = request("/player_api.php", "POST", LOGIN.split("?")[1],
+                                        **{"Content-Type": "application/x-www-form-urlencoded"})
+        self.assertEqual((status, headers["Allow"], body), (405, "GET", b""))
+        for path in (LIVE, ARCHIVE):
+            status, headers, body = request(path, "POST")
+            self.assertEqual((status, headers["Allow"], body), (405, "GET, HEAD", b""))
+        self.assertEqual(request(LOGIN, "POST", Host="foreign.invalid")[0], 400)
+        self.assertEqual(request("//invalid", "HEAD")[0], 400)
+        self.assertEqual(Handler.methods, [])
 
     def test_reject_foreign_host_and_browser_requests(self):
         for headers in [{"Host": "other.invalid"}, {"Origin": "https://other.invalid"}]:
@@ -229,8 +321,10 @@ class Contract(unittest.TestCase):
         span = f"{KEY-11}-{KEY+187}"
         self.assert_playback_range(ARCHIVE, span, span, BAD[KEY-11:KEY+188])
 
-    def test_unaligned_range_passes_through(self):
-        self.assert_playback_range(ARCHIVE, "57-", f"57-{len(BAD)-1}", BAD[57:])
+    def test_unaligned_retry_preserves_fragment_and_repairs_later_keyframes(self):
+        span = f"{KEY+37}-{len(BAD)-12}"
+        expected = BAD[KEY+37:KEY+188] + CLEAN[KEY+188:-11]
+        self.assert_playback_range(ARCHIVE, span, span, expected)
 
     def test_aligned_seek_and_video_repair_on_second_server(self):
         self.assert_playback_range(ARCHIVE, "188-", f"188-{len(BAD)-1}", CLEAN[188:])
@@ -239,12 +333,13 @@ class Contract(unittest.TestCase):
         self.assert_local_login(LOGIN, 200)
         self.assert_local_login(LOGIN + "&status=203", 203)
 
-    def assert_local_login(self, path, expected_status):
+    def assert_local_login(self, path, expected_status, auth=1):
         status, headers, body = request(path, **{"Accept-Encoding": "gzip"})
         self.assertEqual(status, expected_status)
         self.assertEqual(int(headers["Content-Length"]), len(body))
+        self.assertIsNone(headers["Content-Encoding"])
         data = json.loads(body)
-        self.assertEqual(data["user_info"], {"auth": 1})
+        self.assertEqual(data["user_info"], {"auth": auth})
         info = data["server_info"]
         self.assertEqual((info["http_port"], info["https_port"]), ("8787", "0"))
         self.assertEqual((info["url"], info["port"], info["server_protocol"], info["timezone"]),
@@ -294,7 +389,7 @@ if __name__ == "__main__":
                 if MODE == "soak":
                     soak()
                 else:
-                    unittest.main(argv=[sys.argv[0]], verbosity=2)
+                    unittest.main(argv=[sys.argv[0], *sys.argv[2:]], verbosity=2)
             finally:
                 provider.shutdown()
                 if process:
