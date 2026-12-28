@@ -1,12 +1,20 @@
 # StreamFix
 
-A small companion for TiviMate on a Fire TV Stick running Fire OS 7 or 8. It fixes a specific H.264 keyframe layout seen in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
+A small companion for TiviMate on a Fire TV Stick running Fire OS 7 or 8. It repairs misplaced H.264 access unit delimiters in live TV and catch-up. The video still uses the player's hardware decoder. No NAS, root access or media storage permission is needed.
+
+## What changed in 1.0.1
+
+StreamFix now also repairs keyframes with one supplemental enhancement information (SEI) unit between the misplaced delimiter and the first picture slice. The SEI and all slices stay intact. The same repair applies after a catch-up seek.
+
+Two compatibility changes matter when upgrading. The [relay requires GET and uncompressed Xtream login responses](docs/adr/0003-limit-the-relay-to-get-and-uncompressed-login.md). It still forwards byte ranges, but [short or unaligned responses pass through without repair](docs/adr/0002-match-headers-without-requiring-payload-data.md#catch-up-playback).
 
 ## Install on Fire TV
 
 Open **Downloader** on your Fire TV Stick, enter **1413222** and select **Go**. When the download finishes, select **Install**.
 
 The [Downloader code](https://aftv.news/1413222) downloads the [latest signed APK](https://github.com/james2406/streamfix/releases/latest/download/StreamFix.apk). For v1.0, use [that release’s APK](https://github.com/james2406/streamfix/releases/download/v1.0/StreamFix.apk).
+
+**Updating an existing installation.** Check the release version before installing. Install the signed 1.0.1 APK (version code 3) over 1.0 (code 1) or experimental 1.0.1 (code 2) without uninstalling or clearing data. The experimental build has the same display name. Reopen StreamFix, check the saved server and **Resume after reboot** setting, then select **Start** if stopped. Keep using your existing local playlist.
 
 ## Why the picture can freeze while audio continues
 
@@ -18,12 +26,20 @@ StreamFix works earlier in the playback path. For matching MPEG-TS packets, it m
 
 Your Xtream provider must support GET requests and uncompressed login responses. StreamFix rejects HEAD and POST locally with HTTP 400. It requests uncompressed data and returns HTTP 502 if the provider sends a compressed login anyway. [Tests with TiviMate 6.0.0](docs/adr/0003-limit-the-relay-to-get-and-uncompressed-login.md) covered setup with a test playlist and refresh with one real provider.
 
-1. Open **StreamFix**. Enter the original Xtream **server** including the scheme and port, for example `https://provider.example:8443`. Use only the server, without a path, username or password. Select **Start** and check for **Running**. This confirms that the listener started. The provider is contacted only when a client makes a request.
+1. Open **StreamFix**. Use the remote’s D-pad to enter the original Xtream **server** including the scheme and port, for example `https://provider.example:8443`. Use only the server, without a path, username or password. Select **Start** and check for **Running**. This confirms that the listener started. The provider is contacted only when a client makes a request.
 2. In TiviMate, add a separate **Xtream Codes** playlist. Enter **`http://127.0.0.1:8787`** as the server and use the existing username and password there. Give the playlist a distinct name. Keep the original available for rollback. Select **MPEG-TS** for live output and keep the default hardware decoder.
-3. Play the affected channel from the new playlist, then try catch-up. Use a single playback session if your provider limits connections. Reopen StreamFix to check **Requests** and **Keyframes repaired**. Opening the app may interrupt playback, but the counters survive until the service restarts. A rising repair count confirms that matching video reached the filter. Zero can mean clean video, a different format, or playback bypassing StreamFix.
-4. To revert, switch to the original playlist and select **Stop** in StreamFix. Stop also disables startup at boot. The server stays saved in app-private preferences. Clear StreamFix app data to forget it.
+3. Play the affected channel from the new playlist, then try catch-up. Use a single playback session if your provider limits connections. Check that the picture keeps moving after a seek. Reopen StreamFix to check the counters. Opening the app may interrupt playback.
+4. To revert, switch to the original playlist and select **Stop** in StreamFix. Stop prevents automatic startup until you select **Start** again, even if **Resume after reboot** stays checked. The server stays saved in app-private preferences. Clear StreamFix app data to forget it.
 
-**Running in the background.** Start enables a foreground service. Select **Resume after reboot** to request automatic startup if the service was running. This option is off by default. If the OS stops the app, or after an APK update or force-stop, reopen it and select Start. Restart closes current playback connections. Check the Running indicator before using the local playlist.
+**Running in the background.** Start enables a foreground service. Select **Resume after reboot** to request automatic startup if the service was running. This option is off by default. If the OS stops the app, or after an APK update or force-stop, reopen it and select Start. **Restart** closes current playback connections. Check the **Running** indicator before using the local playlist.
+
+### Reading the counters
+
+All three reset when the relay restarts.
+
+- **Requests** counts accepted requests, including playlist and guide traffic. Requests rejected locally with HTTP 400 do not count.
+- **Keyframes repaired** counts misplaced delimiters moved. Zero can mean clean video, a different format or playback bypassing StreamFix. A rising count cannot confirm that the decoder recovered.
+- **Request errors** counts upstream HTTP errors and failures before a response begins. This counter does not diagnose midstream stalls or decoder errors.
 
 ## Scope and privacy
 
@@ -32,8 +48,7 @@ Your Xtream provider must support GET requests and uncompressed login responses.
 - StreamFix rewrites the server address in the Xtream login response to `http://127.0.0.1:8787`. API actions and guide data pass through unchanged.
 - The relay follows up to five HTTP redirects internally and rejects HTTPS downgrades and redirects back to itself. It forwards single-range requests and the upstream status and range headers. No caching, transcoding, ad filtering or extra upstream playback session.
 - For live and catch-up playback, StreamFix waits for 564 bytes and checks for MPEG-TS sync bytes (`0x47`) at offsets 0, 188 and 376 from the start of each response. If the response is shorter or any check fails, the entire response passes through unchanged. StreamFix never searches for a later packet boundary. A trailing partial packet always passes through unchanged.
-- The filter repairs video PES payloads that start with `SPS → PPS → AUD (09 10) → IDR` or `SPS → PPS → AUD (09 10) → SEI → IDR`. Everything through the first IDR header must fit in the same TS packet. Only the delimiter moves, to just before the SPS. SEI metadata and all picture slices stay in place. Each matching keyframe counts as one repair. Repair is not guaranteed for split headers, other NAL orders, HLS, direct CDN links, DRM, provider URLs with a path prefix, cookie-based authentication or providers requiring other custom headers. Unrelated freezes can still occur.
-- **Request errors** counts upstream HTTP errors and failures before a response begins. This counter does not diagnose midstream stalls or decoder errors.
+- The filter repairs video PES payloads that start with `SPS → PPS → AUD (09 10) → IDR` or `SPS → PPS → AUD (09 10) → SEI → IDR`. Everything through the first IDR header must fit in the same TS packet and within any declared PES length. Only the delimiter moves, to just before the SPS. SEI metadata and all picture slices stay in place. Each matching keyframe counts as one repair. Repair is not guaranteed for split headers, other NAL orders, HLS, direct CDN links, DRM, provider URLs with a path prefix, cookie-based authentication or providers requiring other custom headers. Unrelated freezes can still occur.
 
 ## Build and install
 
@@ -41,17 +56,41 @@ Use the same APK for Fire OS 7 and 8. The minimum is [Fire OS 7 (Android 9, API 
 
 Use a JDK with Java 11 compilation support (tested with Android Studio JBR 25), Android SDK platform 36, Build Tools 36.0.0, Bash, awk, openssl and zip. Set `JAVA_HOME` and `ANDROID_HOME` if needed. Defaults match Android Studio on macOS. No Gradle or third-party APK libraries are required.
 
+For an update, check that the original `key.p12` and `pass` are present in `~/.android/streamfix/` or the directory set by `STREAMFIX_KEYS` **before building**. If the key is missing, the build generates a new identity for local use. An APK signed with that key cannot update the published app. Keep the key and password private, backed up and outside the checkout.
+
 ```sh
 ./build.sh
-adb -s YOUR_DEVICE install --no-incremental -r out/StreamFix.apk
-adb -s YOUR_DEVICE shell am start -n tv.streamfix/.MainActivity
 ```
 
-The build generates a local signing key and password under `~/.android/streamfix/` on first use. Protect and back up that directory for updates. Override with `STREAMFIX_KEYS`. Build output and private keys stay out of Git.
+### Verify the release APK
+
+Run these checks before installing a release build. Set `V1_APK` to the path of the signed v1.0 APK.
+
+```sh
+source env.sh
+tools="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/36.0.0"
+"$tools/aapt2" dump badging out/StreamFix.apk | head -3
+"$tools/apksigner" verify --verbose --print-certs "${V1_APK:?Set V1_APK}"
+"$tools/apksigner" verify --verbose --print-certs out/StreamFix.apk
+```
+
+Expect `tv.streamfix`, version name `1.0.1`, version code `3` and minimum API `28`. Both signatures must verify with one signer and the same SHA-256 certificate digest.
+
+### Install with ADB
+
+Replace `YOUR_DEVICE` with the authorised ADB serial. After each upgrade, check the installed version name and code in the last command’s output.
+
+```sh
+adb -s YOUR_DEVICE install --no-incremental -r out/StreamFix.apk
+adb -s YOUR_DEVICE shell am start -n tv.streamfix/.MainActivity
+adb -s YOUR_DEVICE shell dumpsys package tv.streamfix
+```
 
 ## Test
 
 `./test.sh` runs the packet tests and desktop HTTP integration suite. It needs Python 3, FFmpeg with libx264, curl and shasum. It downloads a checksum-pinned JVM JSON library to stand in for Android's bundled org.json. FFmpeg generates two four-second 1080p25 test streams locally. The second includes picture timing SEI and two slices per picture. The tests deliberately misplace three delimiters in each stream and check that the relay restores the original bytes.
+
+On 2026-12-28 the signed 1.0.1 APK passed the [release checks](#verify-the-release-apk). The same source passed the packet suite and all 14 desktop HTTP tests. The HTTP tests cover login and rejection cases, guide access, redirects, both live layouts, aligned catch-up repair and unchanged short and unaligned ranges. These checks leave installed upgrades and decoder behaviour to device testing.
 
 For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. The first command checks the Android API level. Expect `28` on Fire OS 7. Forward only for this test and remove both mappings afterwards.
 
@@ -70,4 +109,4 @@ adb -s YOUR_DEVICE reverse --remove tcp:18787
 
 On the Android Studio emulator, skip both `adb reverse` commands and use `http://10.0.2.2:18787` as the test provider. This reaches the host directly. Keep the `adb forward` mapping for the test client.
 
-The Fire OS 7 compatibility checks ran on an Android 9 emulator. Testing on a physical Fire OS 7 stick is still pending. These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.
+Earlier Fire OS 7 compatibility checks used an Android 9 emulator. Testing on a physical Fire OS 7 stick is still pending. These checks use a synthetic provider and a test HTTP client. They leave the TiviMate playlist alone and do not verify the provider's specific Xtream implementation, playback through TiviMate or service recovery after a real reboot.
