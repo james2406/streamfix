@@ -31,6 +31,12 @@ public final class PacketTest {
         return data.toByteArray();
     }
 
+    static byte[] withAffectedTail(byte[] stream, int length) {
+        byte[] data = Arrays.copyOf(stream, stream.length + length);
+        System.arraycopy(packet(HEADER + BAD), 0, data, stream.length, length);
+        return data;
+    }
+
     static void check(byte[] input, byte[] expected, int changes, int chunk) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         AtomicLong count = new AtomicLong();
@@ -38,7 +44,7 @@ public final class PacketTest {
             public int read(byte[] b, int off, int len) {
                 return super.read(b, off, Math.min(chunk, len));
             }
-        }, output, count, -1);
+        }, output, count);
         if (!Arrays.equals(expected, output.toByteArray()) || count.get() != changes)
             throw new AssertionError("Wrong bytes or count with chunk " + chunk + ", repairs " + count);
     }
@@ -87,17 +93,24 @@ public final class PacketTest {
         String padding = "ff".repeat(188 - (HEADER + prefix).length() / 2 - 3);
         byte[] split = stream(prefix + padding + "000001");
         check(split, split, 0, 8192);
-        byte[] nonTs = stream(BAD);
-        nonTs[0] = 0;
-        check(nonTs, nonTs, 0, 29);
-        byte[] shortData = Arrays.copyOf(stream(BAD), 280);
-        check(shortData, shortData, 0, 1);
-        // A byte-range seek starts inside the previous packet and may end mid-packet.
+        for (int sync : new int[]{0, 188, 376}) {
+            // Keep a later affected packet intact even when the second sync byte is missing.
+            byte[] nonTs = withAffectedTail(stream(BAD), 188);
+            nonTs[sync] = 0;
+            check(nonTs, nonTs, 0, 29);
+        }
+        // A complete matching packet is insufficient without the full three-packet probe.
+        byte[] shortData = Arrays.copyOf(stream(BAD), 3 * 188 - 1);
+        // Even a single byte before three complete packets prevents repair.
+        byte[] aligned = stream(BAD);
+        byte[] unaligned = new byte[aligned.length + 1];
+        System.arraycopy(aligned, 0, unaligned, 1, aligned.length);
         for (int chunk : new int[]{1, 13, 187, 188, 8192}) {
-            byte[] input = Arrays.copyOfRange(stream(BAD), 57, 1101);
-            byte[] expected = Arrays.copyOfRange(stream(GOOD), 57, 1101);
-            input[507] = expected[507] = 0x47;
-            check(input, expected, 1, chunk);
+            check(shortData, shortData, 0, chunk);
+            check(unaligned, unaligned, 0, chunk);
+            check(aligned, stream(GOOD), 1, chunk);
+            // The final header sequence fits, but its packet is one byte short.
+            check(withAffectedTail(aligned, 187), withAffectedTail(stream(GOOD), 187), 1, chunk);
         }
         System.out.println("Packet tests passed");
     }

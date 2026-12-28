@@ -109,7 +109,7 @@ final class Relay implements Closeable {
                     started = true;
                     status(out, code, responseHeaders(upstream));
                     if (body != null && !request.method.equals("HEAD")) {
-                        Transport.copy(body, out, repairs, rangeStart(upstream));
+                        Transport.copy(body, out, repairs);
                     }
                 }
             } catch (IOException | RuntimeException error) {
@@ -124,18 +124,6 @@ final class Relay implements Closeable {
             // Expected when the player changes channel.
         } finally {
             clients.remove(client);
-        }
-    }
-
-    private static long rangeStart(HttpURLConnection upstream) {
-        String range = upstream.getHeaderField("Content-Range");
-        if (range == null || !range.startsWith("bytes ")) return -1;
-        int dash = range.indexOf('-');
-        if (dash <= 6) return -1;
-        try {
-            return Long.parseLong(range.substring(6, dash));
-        } catch (NumberFormatException invalid) {
-            return -1;
         }
     }
 
