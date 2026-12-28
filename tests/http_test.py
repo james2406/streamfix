@@ -1,4 +1,5 @@
 """Shared public HTTP contract for the desktop JVM and the installed TV service."""
+from contextlib import contextmanager
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import gzip
@@ -11,6 +12,7 @@ import sys
 import threading
 import unittest
 
+EDGE_PORT = 18788
 ORIGIN = "http://127.0.0.1:18787"
 MODE = sys.argv[1] if len(sys.argv) > 1 else "local"
 LOGIN = "/player_api.php?username=demo&password=a%2Bb%26c"
@@ -48,9 +50,43 @@ KEY = next(i for i in range(0, len(BAD), 188) if BAD[i:i+188] != CLEAN[i:i+188])
 ARCHIVE = "/timeshift/demo/test/60/2000-01-01:00-00/101.ts"
 
 
-class Provider(BaseHTTPRequestHandler):
+class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def reply(self, body, mime, status=200, **headers):
+        self.send_response(status)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in headers.items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+
+class Edge(Handler):
+    def do_GET(self):
+        if self.path == "/edge/101.ts?token=sample":
+            self.reply(BAD, "video/mp2t")
+        elif self.path == "/edge/archive.ts" and self.headers.get("Range") == "bytes=0-187":
+            self.reply(BAD[:188], "video/mp2t", 206,
+                       **{"Content-Range": f"bytes 0-187/{len(BAD)}", "Accept-Ranges": "bytes"})
+        elif self.path == "/edge/archive.ts" and self.headers.get("Range") == f"bytes={KEY-11}-{KEY+187}":
+            self.reply(BAD[KEY-11:KEY+188], "video/mp2t", 206,
+                       **{"Content-Range": f"bytes {KEY-11}-{KEY+187}/{len(BAD)}"})
+        elif self.path == "/edge/archive.ts" and self.headers.get("Range") in ("bytes=57-", "bytes=188-"):
+            start = 188 if self.headers["Range"] == "bytes=188-" else 57
+            self.reply(BAD[start:], "application/octet-stream", 206,
+                       **{"Content-Range": f"bytes {start}-{len(BAD)-1}/{len(BAD)}"})
+        else:
+            self.send_error(404)
+
+
+class Provider(Handler):
+    def edge_url(self, path):
+        # The emulator reaches the host at 10.0.2.2, ADB reverse uses loopback.
+        host = self.headers["Host"].split(":")[0]
+        return f"http://{host}:{EDGE_PORT}{path}"
 
     def do_GET(self):
         if self.path == "/live/demo/test/continuous.ts":
@@ -73,50 +109,34 @@ class Provider(BaseHTTPRequestHandler):
             self.reply(b"", "text/plain", 302, Location="http://localhost:8787/xmltv.php")
         elif self.path.startswith(ARCHIVE + "?redirects="):
             remaining = int(self.path.split("=")[1]) - 1
-            target = ARCHIVE + f"?redirects={remaining}" if remaining else "/edge/archive.ts"
+            target = ARCHIVE + f"?redirects={remaining}" if remaining else self.edge_url("/edge/archive.ts")
             self.reply(b"", "text/plain", 302, Location=target)
-        elif self.path == "/edge/archive.ts" and self.headers.get("Range") == "bytes=0-187":
-            self.reply(BAD[:188], "video/mp2t", 206,
-                       **{"Content-Range": f"bytes 0-187/{len(BAD)}", "Accept-Ranges": "bytes"})
         elif self.path == LIVE:
-            self.reply(b"", "text/plain", 302, Location="/edge/101.ts?token=sample")
-        elif self.path == "/edge/101.ts?token=sample":
-            self.reply(BAD, "video/mp2t")
+            self.reply(b"", "text/plain", 302, Location=self.edge_url("/edge/101.ts?token=sample"))
         elif self.path == SEI_LIVE:
             self.reply(SEI_BAD, "video/mp2t")
-        elif self.path == ARCHIVE and self.headers.get("Range") == f"bytes={KEY-11}-{KEY+187}":
-            self.reply(BAD[KEY-11:KEY+188], "video/mp2t", 206,
-                       **{"Content-Range": f"bytes {KEY-11}-{KEY+187}/{len(BAD)}"})
-        elif self.path == ARCHIVE and self.headers.get("Range") in ("bytes=57-", "bytes=188-"):
-            start = 188 if self.headers["Range"] == "bytes=188-" else 57
-            self.reply(BAD[start:], "application/octet-stream", 206,
-                       **{"Content-Range": f"bytes {start}-{len(BAD)-1}/{len(BAD)}"})
-        elif self.path == LOGIN + "&compress=1":
-            data = gzip.compress(b'{"server_info":{"url":"cdn.invalid"}}')
-            if self.headers.get("Range") == "bytes=0-15":
-                self.reply(data[:16], "application/json", 206,
-                           **{"Content-Encoding": "gzip", "Content-Range": f"bytes 0-15/{len(data)}"})
-            else:
-                self.reply(data, "application/json", **{"Content-Encoding": "gzip"})
-        elif self.path == LOGIN:
+        elif self.path == ARCHIVE:
+            self.reply(b"", "text/plain", 302, Location=self.edge_url("/edge/archive.ts"))
+        elif self.path.startswith(LOGIN):
             if self.headers.get("Accept-Encoding") != "identity":
                 self.send_error(406)
                 return
             result = {"user_info": {"auth": 1}, "server_info": {
                 "url": "cdn.invalid", "port": "8080", "server_protocol": "https",
                 "http_port": "8080", "https_port": "443", "timezone": "UTC"}}
-            self.reply(json.dumps(result).encode(), "application/json")
+            data = json.dumps(result).encode()
+            headers = {}
+            if "&compress=1" in self.path:
+                data = gzip.compress(data)
+                headers["Content-Encoding"] = "gzip"
+            if self.headers.get("Range") == "bytes=0-15":
+                headers["Content-Range"] = f"bytes 0-15/{len(data)}"
+                self.reply(data[:16], "application/json", 206, **headers)
+            else:
+                status = 203 if "&status=203" in self.path else 200
+                self.reply(data, "application/json", status, **headers)
         else:
             self.send_error(404)
-
-    def reply(self, body, mime, status=200, **headers):
-        self.send_response(status)
-        self.send_header("Content-Type", mime)
-        self.send_header("Content-Length", str(len(body)))
-        for key, value in headers.items():
-            self.send_header(key, value)
-        self.end_headers()
-        self.wfile.write(body)
 
 
 def request(path, method="GET", body=None, **headers):
@@ -135,12 +155,27 @@ class Contract(unittest.TestCase):
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(reference).digest())
 
     def test_reject_compressed_login(self):
-        status, _, body = request(LOGIN + "&compress=1")
-        self.assertEqual((status, body), (502, b""))
+        for path in (LOGIN, LOGIN + "&status=203"):
+            with self.subTest(path=path):
+                status, _, body = request(path + "&compress=1")
+                self.assertEqual((status, body), (502, b""))
 
-    def test_partial_response_cannot_expose_compressed_login(self):
-        status, _, body = request(LOGIN + "&compress=1", Range="bytes=0-15")
-        self.assertEqual((status, body), (502, b""))
+    def test_reject_partial_login(self):
+        for path in (LOGIN, LOGIN + "&compress=1"):
+            with self.subTest(path=path):
+                status, _, body = request(path, Range="bytes=0-15")
+                self.assertEqual((status, body), (502, b""))
+
+    def test_only_action_parameter_selects_api(self):
+        for suffix in ("&transaction=42", "&note=action=get_live_streams"):
+            with self.subTest(suffix=suffix):
+                self.assert_local_login(LOGIN + suffix, 200)
+            with self.subTest(suffix=suffix, compressed=True):
+                status, _, body = request(LOGIN + suffix + "&compress=1")
+                self.assertEqual((status, body), (502, b""))
+        status, _, body = request(LOGIN + "&action=get_live_info")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["server_info"]["url"], "cdn.invalid")
 
     def test_metadata_and_guide(self):
         self.assertEqual(request(LOGIN + "&action=get_live_streams")[2], b'[{"stream_id":101}]')
@@ -164,15 +199,20 @@ class Contract(unittest.TestCase):
     def test_redirect_back_to_relay_is_blocked(self):
         self.assertEqual(request("/recursive")[0], 502)
 
-    def test_catch_up_range_survives_up_to_five_redirects(self):
-        status, headers, body = request(ARCHIVE + "?redirects=5", Range="bytes=0-187")
+    def assert_playback_range(self, path, requested, expected_range, reference):
+        status, headers, body = request(path, Range="bytes=" + requested)
         self.assertEqual(status, 206)
-        self.assertEqual(headers["Content-Range"], f"bytes 0-187/{len(BAD)}")
+        self.assertEqual(headers["Content-Range"], f"bytes {expected_range}/{len(BAD)}")
+        self.assertEqual(int(headers["Content-Length"]), len(reference))
+        self.assert_video_matches(body, reference)
+        return headers
+
+    def test_catch_up_range_survives_up_to_five_redirects(self):
+        headers = self.assert_playback_range(ARCHIVE + "?redirects=5", "0-187", "0-187", BAD[:188])
         self.assertEqual(headers["Accept-Ranges"], "bytes")
-        self.assertEqual(body, BAD[:188])
         self.assertEqual(request(ARCHIVE + "?redirects=6", Range="bytes=0-187")[0], 502)
 
-    def test_live_redirect_and_video_repair(self):
+    def test_live_redirect_to_second_server_and_video_repair(self):
         started = time.monotonic()
         status, headers, body = request(LIVE)
         self.assertEqual(status, 200)
@@ -186,29 +226,23 @@ class Contract(unittest.TestCase):
         self.assert_video_matches(body, SEI_CLEAN)
 
     def test_short_range_passes_through(self):
-        status, headers, body = request(ARCHIVE, Range=f"bytes={KEY-11}-{KEY+187}")
-        self.assertEqual(status, 206)
-        self.assertEqual(headers["Content-Range"], f"bytes {KEY-11}-{KEY+187}/{len(BAD)}")
-        self.assertEqual(int(headers["Content-Length"]), 199)
-        self.assertEqual(body, BAD[KEY-11:KEY+188])
+        span = f"{KEY-11}-{KEY+187}"
+        self.assert_playback_range(ARCHIVE, span, span, BAD[KEY-11:KEY+188])
 
     def test_unaligned_range_passes_through(self):
-        status, headers, body = request(ARCHIVE, Range="bytes=57-")
-        self.assertEqual(status, 206)
-        self.assertEqual(headers["Content-Range"], f"bytes 57-{len(BAD)-1}/{len(BAD)}")
-        self.assertEqual(int(headers["Content-Length"]), len(CLEAN)-57)
-        self.assert_video_matches(body, BAD[57:])
+        self.assert_playback_range(ARCHIVE, "57-", f"57-{len(BAD)-1}", BAD[57:])
 
-    def test_aligned_range_seek_and_video_repair(self):
-        status, headers, body = request(ARCHIVE, Range="bytes=188-")
-        self.assertEqual(status, 206)
-        self.assertEqual(headers["Content-Range"], f"bytes 188-{len(BAD)-1}/{len(BAD)}")
-        self.assertEqual(int(headers["Content-Length"]), len(CLEAN)-188)
-        self.assert_video_matches(body, CLEAN[188:])
+    def test_aligned_seek_and_video_repair_on_second_server(self):
+        self.assert_playback_range(ARCHIVE, "188-", f"188-{len(BAD)-1}", CLEAN[188:])
 
     def test_login_preserves_auth_and_routes_playback_locally(self):
-        status, _, body = request(LOGIN, **{"Accept-Encoding": "gzip"})
-        self.assertEqual(status, 200)
+        self.assert_local_login(LOGIN, 200)
+        self.assert_local_login(LOGIN + "&status=203", 203)
+
+    def assert_local_login(self, path, expected_status):
+        status, headers, body = request(path, **{"Accept-Encoding": "gzip"})
+        self.assertEqual(status, expected_status)
+        self.assertEqual(int(headers["Content-Length"]), len(body))
         data = json.loads(body)
         self.assertEqual(data["user_info"], {"auth": 1})
         info = data["server_info"]
@@ -234,8 +268,18 @@ def soak():
         conn.close()
 
 
+@contextmanager
+def edge_server():
+    with ThreadingHTTPServer(("127.0.0.1", EDGE_PORT), Edge) as edge:
+        threading.Thread(target=edge.serve_forever, daemon=True).start()
+        try:
+            yield
+        finally:
+            edge.shutdown()
+
+
 if __name__ == "__main__":
-    with ThreadingHTTPServer(("127.0.0.1", 18787), Provider) as provider:
+    with edge_server(), ThreadingHTTPServer(("127.0.0.1", 18787), Provider) as provider:
         if MODE == "origin":
             provider.serve_forever()
         else:

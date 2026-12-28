@@ -43,7 +43,7 @@ final class Transport {
         int pes = i + 4;
         if ((b[i + 3] & 0x20) != 0) pes += 1 + (b[pes] & 255);
         if (pes + 9 > end || b[pes] != 0 || b[pes + 1] != 0 || b[pes + 2] != 1
-                || (b[pes + 3] & 0xf0) != 0xe0 || (b[pes + 6] & 0xc0) != 0x80)
+                || (b[pes + 3] & 0xf0) != 0xe0 || (b[pes + 6] & 0xf0) != 0x80)
             return false;
         int lengthField = (b[pes + 4] & 255) * 256 + (b[pes + 5] & 255);
         if (lengthField != 0) end = Math.min(end, pes + 6 + lengthField);

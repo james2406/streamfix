@@ -101,11 +101,12 @@ final class Relay implements Closeable {
                 if (code >= 400) failures.incrementAndGet();
                 boolean loginResponse = code < 300 && request.login();
                 if (loginResponse) {
+                    if (code == HttpURLConnection.HTTP_PARTIAL) throw new IOException();
                     String encoding = upstream.getContentEncoding();
                     if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException();
                 }
                 InputStream body = code >= 400 ? upstream.getErrorStream() : upstream.getInputStream();
-                if (code == 200 && loginResponse && body != null) {
+                if (loginResponse && body != null && code != HttpURLConnection.HTTP_NO_CONTENT) {
                     byte[] login = XtreamLogin.read(body);
                     started = true;
                     status(out, code, "Content-Type: application/json\r\nContent-Length: " + login.length + "\r\n");

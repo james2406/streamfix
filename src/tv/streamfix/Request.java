@@ -44,8 +44,12 @@ final class Request {
     }
 
     boolean login() {
-        return (path.equals("/player_api.php") || path.startsWith("/player_api.php?"))
-                && !path.contains("action=");
+        if (path.equals("/player_api.php")) return true;
+        if (!path.startsWith("/player_api.php?")) return false;
+        for (String parameter : path.substring(path.indexOf('?') + 1).split("&")) {
+            if (parameter.startsWith("action=")) return false;
+        }
+        return true;
     }
 
     HttpURLConnection open(String origin) throws IOException {
