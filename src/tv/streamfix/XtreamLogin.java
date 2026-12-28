@@ -5,7 +5,6 @@ import org.json.JSONObject;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;
-import java.util.zip.GZIPInputStream;
 
 final class XtreamLogin {
     private static byte[] readBounded(InputStream input, int limit) throws IOException {
@@ -19,9 +18,7 @@ final class XtreamLogin {
         return data.toByteArray();
     }
 
-    static byte[] read(InputStream body, String encoding) throws IOException {
-        if ("gzip".equalsIgnoreCase(encoding)) body = new GZIPInputStream(body);
-        else if (encoding != null && !"identity".equalsIgnoreCase(encoding)) throw new IOException();
+    static byte[] read(InputStream body) throws IOException {
         byte[] bytes = readBounded(body, 1024 * 1024);
         try {
             JSONObject login = new JSONObject(new String(bytes, StandardCharsets.UTF_8));

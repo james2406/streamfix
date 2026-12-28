@@ -52,17 +52,6 @@ class Provider(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def do_HEAD(self):
-        self.do_GET()
-
-    def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"]))
-        if self.path == "/player_api.php" and body == LOGIN.split("?")[1].encode():
-            self.path = LOGIN
-            self.do_GET()
-        else:
-            self.send_error(403)
-
     def do_GET(self):
         if self.path == "/live/demo/test/continuous.ts":
             self.send_response(200)
@@ -82,6 +71,13 @@ class Provider(BaseHTTPRequestHandler):
             self.reply(b'[{"stream_id":101}]', "application/json")
         elif self.path == "/recursive":
             self.reply(b"", "text/plain", 302, Location="http://localhost:8787/xmltv.php")
+        elif self.path.startswith(ARCHIVE + "?redirects="):
+            remaining = int(self.path.split("=")[1]) - 1
+            target = ARCHIVE + f"?redirects={remaining}" if remaining else "/edge/archive.ts"
+            self.reply(b"", "text/plain", 302, Location=target)
+        elif self.path == "/edge/archive.ts" and self.headers.get("Range") == "bytes=0-187":
+            self.reply(BAD[:188], "video/mp2t", 206,
+                       **{"Content-Range": f"bytes 0-187/{len(BAD)}", "Accept-Ranges": "bytes"})
         elif self.path == LIVE:
             self.reply(b"", "text/plain", 302, Location="/edge/101.ts?token=sample")
         elif self.path == "/edge/101.ts?token=sample":
@@ -96,11 +92,18 @@ class Provider(BaseHTTPRequestHandler):
                        **{"Content-Range": f"bytes 57-{len(BAD)-1}/{len(BAD)}"})
         elif self.path == LOGIN + "&compress=1":
             data = gzip.compress(b'{"server_info":{"url":"cdn.invalid"}}')
-            self.reply(data, "application/json", **{"Content-Encoding": "gzip"})
+            if self.headers.get("Range") == "bytes=0-15":
+                self.reply(data[:16], "application/json", 206,
+                           **{"Content-Encoding": "gzip", "Content-Range": f"bytes 0-15/{len(data)}"})
+            else:
+                self.reply(data, "application/json", **{"Content-Encoding": "gzip"})
         elif self.path == LOGIN:
+            if self.headers.get("Accept-Encoding") != "identity":
+                self.send_error(406)
+                return
             result = {"user_info": {"auth": 1}, "server_info": {
                 "url": "cdn.invalid", "port": "8080", "server_protocol": "https",
-                "https_port": "443", "timezone": "UTC"}}
+                "http_port": "8080", "https_port": "443", "timezone": "UTC"}}
             self.reply(json.dumps(result).encode(), "application/json")
         else:
             self.send_error(404)
@@ -112,8 +115,7 @@ class Provider(BaseHTTPRequestHandler):
         for key, value in headers.items():
             self.send_header(key, value)
         self.end_headers()
-        if self.command != "HEAD":
-            self.wfile.write(body)
+        self.wfile.write(body)
 
 
 def request(path, method="GET", body=None, **headers):
@@ -131,24 +133,26 @@ class Contract(unittest.TestCase):
     def assert_video_matches(self, body, reference):
         self.assertEqual(hashlib.sha256(body).digest(), hashlib.sha256(reference).digest())
 
-    def test_compressed_login(self):
-        status, headers, body = request(LOGIN + "&compress=1")
-        self.assertEqual(status, 200)
-        self.assertIsNone(headers["Content-Encoding"])
-        self.assertEqual(json.loads(body)["server_info"]["url"], "127.0.0.1")
+    def test_reject_compressed_login(self):
+        status, _, body = request(LOGIN + "&compress=1")
+        self.assertEqual((status, body), (502, b""))
 
-    def test_metadata_and_head(self):
+    def test_partial_response_cannot_expose_compressed_login(self):
+        status, _, body = request(LOGIN + "&compress=1", Range="bytes=0-15")
+        self.assertEqual((status, body), (502, b""))
+
+    def test_metadata_and_guide(self):
         self.assertEqual(request(LOGIN + "&action=get_live_streams")[2], b'[{"stream_id":101}]')
         self.assertEqual(request("/xmltv.php")[2], b"<tv>demo</tv>")
-        status, headers, body = request("/xmltv.php", "HEAD")
-        self.assertEqual((status, headers["Content-Length"], body), (200, "13", b""))
         self.assertEqual(request("/missing")[0], 404)
 
-    def test_form_login(self):
+    def test_reject_head(self):
+        self.assertEqual(request("/xmltv.php", "HEAD")[0], 400)
+
+    def test_reject_form_login(self):
         status, _, body = request("/player_api.php", "POST", LOGIN.split("?")[1],
                                   **{"Content-Type": "application/x-www-form-urlencoded"})
-        self.assertEqual(status, 200)
-        self.assertEqual(json.loads(body)["server_info"]["url"], "127.0.0.1")
+        self.assertEqual((status, body), (400, b""))
 
     def test_reject_foreign_host_and_browser_requests(self):
         for headers in [{"Host": "other.invalid"}, {"Origin": "https://other.invalid"}]:
@@ -158,6 +162,14 @@ class Contract(unittest.TestCase):
 
     def test_redirect_back_to_relay_is_blocked(self):
         self.assertEqual(request("/recursive")[0], 502)
+
+    def test_catch_up_range_survives_up_to_five_redirects(self):
+        status, headers, body = request(ARCHIVE + "?redirects=5", Range="bytes=0-187")
+        self.assertEqual(status, 206)
+        self.assertEqual(headers["Content-Range"], f"bytes 0-187/{len(BAD)}")
+        self.assertEqual(headers["Accept-Ranges"], "bytes")
+        self.assertEqual(body, BAD[:188])
+        self.assertEqual(request(ARCHIVE + "?redirects=6", Range="bytes=0-187")[0], 502)
 
     def test_live_redirect_and_video_repair(self):
         started = time.monotonic()
@@ -185,11 +197,12 @@ class Contract(unittest.TestCase):
         self.assert_video_matches(body, CLEAN[57:])
 
     def test_login_preserves_auth_and_routes_playback_locally(self):
-        status, _, body = request(LOGIN)
+        status, _, body = request(LOGIN, **{"Accept-Encoding": "gzip"})
         self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertEqual(data["user_info"], {"auth": 1})
         info = data["server_info"]
+        self.assertEqual((info["http_port"], info["https_port"]), ("8787", "0"))
         self.assertEqual((info["url"], info["port"], info["server_protocol"], info["timezone"]),
                          ("127.0.0.1", "8787", "http", "UTC"))
 
