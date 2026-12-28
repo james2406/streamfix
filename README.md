@@ -90,7 +90,7 @@ adb -s YOUR_DEVICE shell dumpsys package tv.streamfix
 
 `./test.sh` runs the packet tests and desktop HTTP integration suite. It needs Python 3, FFmpeg with libx264, curl and shasum. It downloads a checksum-pinned JVM JSON library to stand in for Android's bundled org.json. FFmpeg generates two four-second 1080p25 test streams locally. The second includes picture timing SEI and two slices per picture. The tests deliberately misplace three delimiters in each stream and check that the relay restores the original bytes.
 
-The [1.0.1 verification report](docs/research/1.0.1-verification.md) covers both upgrade paths, the signed APK, packet tests and TiviMate playback. All 14 HTTP tests passed on the desktop and through the installed service on Android 9 and Fire OS 8.
+The [1.0.1 verification report](docs/research/1.0.1-verification.md) covers both upgrade paths, the signed APK, packet tests and TiviMate playback. All 15 HTTP tests passed on the desktop and through the installed service on Android 9 and Fire OS 8.
 
 For a separate device test, use an unconfigured StreamFix installation. Replace YOUR_DEVICE with the authorised ADB serial. The first command checks the Android API level. Expect `28` on Fire OS 7. The test provider on port 18787 redirects live and catch-up requests to a second server on port 18788. Remove all three mappings after the test.
 

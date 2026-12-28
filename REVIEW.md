@@ -18,3 +18,30 @@ The repository has no separate coding standards. The reviewer found four maintai
 3. **Startup after reboot.** The original Start action enabled this automatically. The screen now offers a separate opt-in control, off by default. A real reboot was outside the device test.
 
 Four standards concerns and three spec findings were addressed. The main risks were inconsistent redirect handling and changing bytes beyond the declared video payload.
+
+## 1.0.1 review
+
+The review compared `ac057be` with `23894d1` against [#6](https://github.com/james2406/streamfix/issues/6) and its four tickets. Commit `5c2a03d` addresses the code and documentation findings. See the [verification report](docs/research/1.0.1-verification.md) for the repeated device tests.
+
+### Standards
+
+The review identified three requirements and three maintainability concerns.
+
+1. The filter checked TS scrambling but missed scrambling in the PES header. It now skips either kind, with tests for both layouts.
+2. Partial login data could pass through without a rewrite. A 206 login now fails with an empty 502. Playback ranges retain their original semantics.
+3. [ADR 0001](docs/adr/0001-limit-video-repair-to-misplaced-auds.md) now explains why one SEI leaves the same ordering defect and identifies the missing separate decoder control.
+4. The HTTP tests share one assertion for range status, headers and bytes.
+5. The packet fixtures share the before-and-after AUD ordering for the two layouts.
+6. Named packet test groups separate recognition, scrambling, boundaries and fragmented reads.
+
+### Spec
+
+The review found five issues and no unrelated additions.
+
+1. The Downloader link still serves v1.0 until publication. Setup instructions distinguish the signed build from the published release.
+2. A second synthetic server now handles redirected live and catch-up requests.
+3. The PES scrambling check addresses the requirement to leave scrambled data unchanged.
+4. Only an actual `action=` parameter selects an API action. A login containing `transaction=` or a value containing `action=` still gets metadata rewriting and compression checks.
+5. Complete successful login bodies now receive the rewrite even with a non-200 success status. Partial logins fail locally.
+
+Of six standards findings, the most consequential was changing scrambled data. Of five spec findings, the main routing risk was bypassing login handling.
