@@ -43,6 +43,12 @@ All three reset when the relay restarts.
 - **Keyframes repaired** counts misplaced delimiters moved. Zero can mean clean video, a different format or playback bypassing StreamFix. A rising count cannot confirm that the decoder recovered.
 - **Request errors** counts upstream HTTP errors and failures before a response begins. This counter does not diagnose midstream stalls or decoder errors.
 
+## Troubleshooting after standby
+
+If several channels freeze or repeatedly buffer after the stick wakes, press **Home** on the Fire TV remote. Check that the TV is showing the stick’s HDMI input, then reopen TiviMate and try the same channel. In [one Fire OS 8 test](docs/research/1.1.0-verification.md#playback-after-standby), audio output had also stalled outside TiviMate. Playback recovered after these steps.
+
+If you’re watching catch-up, note your position before leaving. TiviMate chooses where playback resumes. StreamFix forwards the requested range and saves no viewing position. **Resume after reboot** starts the relay only.
+
 ## Scope and privacy
 
 - The listener binds to IPv4 loopback on this stick. Other apps on the same stick can use loopback. Only use this setup on a trusted device. A different app could bind the port while StreamFix is stopped. Keep the original provider's HTTPS scheme if available. HTTP provider traffic is unencrypted.
